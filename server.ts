@@ -2,7 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
+import { AI_SYSTEM_INSTRUCTION, AI_RESPONSE_SCHEMA, buildAIUserPrompt } from './src/utils/aiOrderDecoder';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -42,47 +43,15 @@ async function startServer() {
         },
       });
 
+      const catalog = Array.isArray(req.body?.catalog) ? req.body.catalog : [];
       const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `Extraia TODOS os materiais de madeira, serraria e projetos rurais do pedido abaixo enviado por um cliente no WhatsApp ou transcrição de áudio:\n\n"${rawText}"`,
+        model: process.env.GEMINI_MODEL || 'gemini-flash-latest',
+        contents: buildAIUserPrompt(rawText, catalog),
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          systemInstruction:
-            'Você é um especialista técnico em madeireira e serraria brasileira. Interprete pedidos informais, áudios transcritos, gírias regionais (pecinha, ripinha, ripãozinho, caibrinho, morão, estaca, tora, prancha, tábua, régua, porteira, mesa rústica), frações faladas ("4 metros e meio" = 4.5, "meia dúzia" = 6, "2 dúzias" = 24), metragens lineares corridas (ex: "300m de ripão" -> isLinearOrder=true, quantity=300, length=1) e medidas em cm/m. Retorne apenas JSON estruturado válido conforme o schema.',
+          temperature: 0.1,
+          systemInstruction: AI_SYSTEM_INSTRUCTION,
           responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              woodSpecies: {
-                type: Type.STRING,
-                description: 'Espécie predominante detectada (ex: Eucalipto, Ipê, Roxinho, Pinus, Cedro, Itaúba, Cumaru, Jatobá).',
-              },
-              items: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    type: {
-                      type: Type.STRING,
-                      description: 'Um dos tipos exatos: peca, regua, ripa, ripao, caibro, viga, tabua, prancha, pilar, tora, porteira, mesa.',
-                    },
-                    originalSnippet: { type: Type.STRING },
-                    quantity: { type: Type.NUMBER, description: 'Quantidade de peças OU metros totais se isLinearOrder=true.' },
-                    lengthMeters: { type: Type.NUMBER, description: 'Comprimento em metros (ex: 3.0, 4.5). Use 1.0 se for metro corrido.' },
-                    widthCm: { type: Type.NUMBER, description: 'Largura em cm (ou largura da porteira em metros se porteira).' },
-                    thicknessCm: { type: Type.NUMBER, description: 'Espessura em cm.' },
-                    diameterCm: { type: Type.NUMBER, description: 'Diâmetro em cm quando for tora ou mourão roliço.' },
-                    heightMeters: { type: Type.NUMBER, description: 'Altura em metros quando for porteira.' },
-                    rails: { type: Type.NUMBER, description: 'Número de réguas quando for porteira.' },
-                    hasBenches: { type: Type.BOOLEAN, description: 'Se mesa acompanha bancos.' },
-                    isLinearOrder: { type: Type.BOOLEAN, description: 'True se pedido em metros lineares corridos sem tamanho fixo de peça.' },
-                  },
-                  required: ['type', 'quantity'],
-                },
-              },
-            },
-            required: ['items'],
-          },
+          responseSchema: AI_RESPONSE_SCHEMA as any,
         },
       });
 

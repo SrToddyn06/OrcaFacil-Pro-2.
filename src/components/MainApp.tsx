@@ -44,6 +44,7 @@ import {
   calculateTablePrice,
   calculateParsedItemValues
 } from '../utils/whatsappOrderParser';
+import { decodeOrderWithAI, AIKeyMissingError, getGeminiKey, setGeminiKey } from '../utils/aiOrderDecoder';
 
 // Helper to format Brazilian CPF or CNPJ
 export function formatCpfCnpj(raw: string): string {
@@ -907,6 +908,9 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   const [parsedWhatsappItems, setParsedWhatsappItems] = useState<ParsedOrderItem[]>([]);
   const [parseError, setParseError] = useState<string>('');
   const [showVariableDictionary, setShowVariableDictionary] = useState<boolean>(false);
+  const [showAIConfig, setShowAIConfig] = useState<boolean>(false);
+  const [aiKeyInput, setAiKeyInput] = useState<string>('');
+  const [hasAIKey, setHasAIKey] = useState<boolean>(() => !!getGeminiKey());
 
   // Inline Basket item dimension editor states
   const [editingBasketItemIdx, setEditingBasketItemIdx] = useState<number | null>(null);
@@ -916,6 +920,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
 
   // Quick custom wood addition inside Wizard Step 1
   const [showCustomItemStep1, setShowCustomItemStep1] = useState<boolean>(false);
+  // Card do catálogo aberto (medidas visíveis) na tela de Novo Orçamento
+  const [expandedCatalogId, setExpandedCatalogId] = useState<string | null>(null);
   const [customItemName, setCustomItemName] = useState<string>('');
   const [customItemType, setCustomItemType] = useState<'prancha' | 'tabua' | 'peca' | 'regua' | 'ripa' | 'bloco'>('prancha');
   const [customItemWidth, setCustomItemWidth] = useState<string>('30');
@@ -11401,7 +11407,7 @@ ${itemRows}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 50 }}
               transition={{ duration: 0.28, ease: 'easeOut' }}
-              className="absolute inset-0 bg-neutral-900 z-50 p-4 flex flex-col justify-between overflow-y-auto"
+              className="absolute inset-0 bg-neutral-900 z-50 px-3 pt-3 flex flex-col overflow-y-auto overscroll-contain"
             >
               
               {/* Wizard Nav */}
@@ -11426,7 +11432,7 @@ ${itemRows}
               </div>
 
               {/* Visual Progress Stepper indicator */}
-              <div className="flex items-center justify-between mt-3 mb-4 bg-neutral-950 px-3 py-2.5 rounded-xl border border-neutral-800/60 shadow-inner">
+              <div className="flex items-center justify-between mt-2 mb-2 bg-neutral-950 px-3 py-1.5 rounded-xl border border-neutral-800/60 shadow-inner">
                 <div 
                   onClick={() => setBWizardStep(1)}
                   className={`flex flex-col items-center flex-1 cursor-pointer transition-all ${bWizardStep === 1 ? 'scale-105' : 'opacity-80'}`}
@@ -11706,27 +11712,22 @@ ${itemRows}
 
               {/* Wizard Step 1: Add catalog items (with custom linear/cubic calculators built in) */}
               {bWizardStep === 1 && (
-                <div className="flex-1 flex flex-col gap-3.5 mt-2 animate-fade-in">
-                  <div>
-                    <h4 className={`uppercase font-black text-amber-500 tracking-wider ${seniorMode ? 'text-base' : 'text-sm'}`}>
-                      {seniorMode ? '🪵 Passo 1: Escolha a Madeira' : 'Etapa 1: Cesta de Materiais'}
-                    </h4>
-                    <p className={`text-zinc-400 mt-0.5 font-bold ${seniorMode ? 'text-xs' : 'text-xs'}`}>
-                      {seniorMode ? 'Escolha as toras ou tábuas e adicione na cesta amarela:' : 'Configure as medidas das madeiras e adicione à cesta:'}
-                    </p>
-                  </div>
-
-                  {/* Atalho para Cubagem de Toras & Desdobro no m³ */}
-                  <div className="bg-gradient-to-r from-indigo-950/70 via-neutral-900 to-neutral-950 border-2 border-indigo-500/40 p-3.5 rounded-xl flex items-center justify-between gap-3 shadow-md animate-fade-in shrink-0">
-                    <div className="min-w-0 flex-1">
-                      <span className="text-[10.5px] text-indigo-300 font-extrabold uppercase tracking-wider block flex items-center gap-1.5">
-                        <Calculator className="w-3.5 h-3.5 text-indigo-400" />
-                        <span>🪵 Cortar Toras no m³ (Calculadora Huber)</span>
+                <div className="flex-1 flex flex-col gap-2.5 mt-1 animate-fade-in">
+                  {/* Atalhos: pedido do cliente (IA) e cubagem de toras */}
+                  <div className="grid grid-cols-2 gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setParseError('');
+                        setShowWhatsappImporter(true);
+                      }}
+                      className="bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-neutral-950 rounded-xl px-3 py-2.5 text-left cursor-pointer select-none transition-all"
+                    >
+                      <span className="text-[12px] font-black uppercase leading-tight flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4" /> Colar pedido
                       </span>
-                      <span className="text-[9.5px] text-zinc-300 block mt-0.5 leading-normal">
-                        O cliente trouxe toras para corte/desdobro? Cubar diâmetro e comprimento no m³ para embutir neste orçamento.
-                      </span>
-                    </div>
+                      <span className="text-[10px] font-bold leading-tight block mt-0.5 opacity-80">A IA monta os itens</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -11735,15 +11736,17 @@ ${itemRows}
                         setProdCalcMode('toras');
                         triggerNotification('Calculadora Huber aberta! Meça a tora e clique em "Adicionar ao Orçamento".');
                       }}
-                      className="bg-indigo-600 hover:bg-indigo-500 text-white px-3.5 py-2 rounded-xl font-black text-[10px] uppercase tracking-wide transition-all active:scale-90 cursor-pointer flex items-center gap-1 shrink-0 select-none shadow"
+                      className="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-xl px-3 py-2.5 text-left cursor-pointer select-none transition-all"
                     >
-                      <span>Cubar Toras</span>
-                      <ChevronRight className="w-3.5 h-3.5 stroke-[3]" />
+                      <span className="text-[12px] font-black uppercase leading-tight flex items-center gap-1.5">
+                        <Calculator className="w-4 h-4" /> Cubar toras
+                      </span>
+                      <span className="text-[10px] font-bold leading-tight block mt-0.5 opacity-80">Calculadora Huber (m³)</span>
                     </button>
                   </div>
 
-                  {/* Search Bar & Category Filter Pills */}
-                  <div className="space-y-2 shrink-0">
+                  {/* Search Bar & Category Filter Pills (fica presa no topo ao rolar) */}
+                  <div className="space-y-2 shrink-0 sticky top-0 z-20 bg-neutral-900 -mx-3 px-3 pt-1.5 pb-2 border-b border-neutral-800/70">
                     <div className="relative">
                       <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3.5" />
                       <input 
@@ -11818,7 +11821,7 @@ ${itemRows}
                   </div>
 
                   {/* Interactive Catalog Grid with Sizing and Direct Addition */}
-                  <div className="flex-1 overflow-y-auto max-h-[380px] space-y-3.5 pr-1 mt-1">
+                  <div className="space-y-2.5">
                     {wizardFilteredProducts.length === 0 ? (
                       <div className="p-8 text-center text-zinc-500 text-xs bg-neutral-950 rounded-2xl border border-neutral-800 space-y-2">
                         <p className="font-bold text-zinc-400">Nenhum material correspondente nesta categoria ou busca.</p>
@@ -11896,16 +11899,21 @@ ${itemRows}
                         const lineTotalPreview = itemCalc.totalPrice;
                         const specLabel = itemCalc.specDescription;
 
+                        const isExpanded = expandedCatalogId === p.id || wizardFilteredProducts.length === 1;
+
                         return (
                           <div 
                             key={p.id} 
-                            className={`p-4 rounded-xl border transition-all space-y-3.5 shadow-sm ${
+                            className={`p-3 rounded-xl border transition-all space-y-3 shadow-sm ${
                               qtyInBasket > 0 
                                 ? 'border-amber-700 bg-amber-950/15 shadow shadow-amber-950/10' 
                                 : 'border-neutral-800 bg-neutral-950 hover:border-neutral-700'
                             }`}
                           >
-                            <div className="flex justify-between items-start gap-2">
+                            <div
+                              className="flex justify-between items-start gap-2 cursor-pointer select-none"
+                              onClick={() => setExpandedCatalogId(prev => (prev === p.id ? null : p.id))}
+                            >
                               <div className="flex-1 min-w-0 pr-2">
                                 <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="text-xs font-mono font-bold text-zinc-500 uppercase tracking-widest">{p.code} • {p.unit}</span>
@@ -11917,10 +11925,10 @@ ${itemRows}
                                 <h5 className="text-base font-black text-zinc-150 leading-snug block mt-1">{p.name}</h5>
                                 <p className="text-sm text-yellow-500 font-extrabold mt-1">
                                   {isPrancha ? (
-                                    `R$ 2,00 cm/m • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç (${dims.width}cm × ${dims.length}m)`
+                                    `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} cm/m • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç (${dims.width}cm × ${dims.length}m)`
                                   ) : isTabua ? (
-                                    `R$ 0,80 cm/m • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç (${dims.width}cm × ${dims.length}m)`
-                                  ) : hasExtraDimension ? (
+                                    `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} cm/m • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç (${dims.width}cm × ${dims.length}m)`
+                                  ) : hasExtraDimension && p.unit !== 'M3' && p.unit !== 'M3_BLOCO' ? (
                                     `R$ ${itemCalc.pricePerMeter.toFixed(2)}/m • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç (${dims.width}×${dims.thickness}cm × ${dims.length}m)`
                                   ) : p.unit === 'M3' ? (
                                     `R$ ${p.price.toLocaleString('pt-BR')}/m³ • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/tora`
@@ -11932,15 +11940,19 @@ ${itemRows}
                                 </p>
                               </div>
 
-                              {qtyInBasket > 0 && (
-                                <div className="text-right shrink-0">
-                                  <span className="text-xs font-black text-amber-400 bg-amber-950/40 px-3 py-1 rounded-lg border border-amber-800/40 block">
-                                    Na Cesta: {qtyInBasket} pçs
+                              <div className="text-right shrink-0 flex flex-col items-end gap-1.5">
+                                {qtyInBasket > 0 && (
+                                  <span className="text-[11px] font-black text-amber-400 bg-amber-950/40 px-2 py-0.5 rounded-lg border border-amber-800/40 block">
+                                    Na cesta: {qtyInBasket}
                                   </span>
-                                </div>
-                              )}
+                                )}
+                                <span className={`w-8 h-8 rounded-lg flex items-center justify-center border ${isExpanded ? 'bg-amber-500 text-neutral-950 border-amber-400' : 'bg-neutral-900 text-amber-400 border-neutral-700'}`}>
+                                  <ChevronDown className={`w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                                </span>
+                              </div>
                             </div>
 
+                            {isExpanded && (<>
                             {/* Dimension Selectors with Presets and 'Outros' input box */}
                             {hasDimensions && (
                               <div className="pt-2 border-t border-neutral-850 space-y-2.5 text-xs">
@@ -12247,15 +12259,17 @@ ${itemRows}
                                 </button>
                               </div>
                             </div>
+                            </>)}
                           </div>
                         );
                       })
                     )}
                   </div>
 
-                  {/* REPOSITIONED & ENHANCED BASKET: Sticky Bottom Basket Tray */}
+                  {/* Rodapé fixo: cesta + botões sempre visíveis */}
+                  <div className="sticky bottom-0 z-20 -mx-3 px-3 pt-2 pb-3 mt-auto bg-neutral-900 border-t border-neutral-800 shadow-[0_-8px_20px_rgba(0,0,0,0.45)] space-y-2">
                   {bItems.length > 0 ? (
-                    <div className="bg-neutral-900 border-2 border-amber-500/50 rounded-2xl p-3 shadow-2xl space-y-2.5 shrink-0 animate-fade-in">
+                    <div className="bg-neutral-950 border-2 border-amber-500/50 rounded-2xl p-2.5 space-y-2.5 shrink-0 animate-fade-in">
                       {/* Basket Header Bar with Toggle & Live Stats */}
                       <div className="flex justify-between items-center">
                         <button
@@ -12337,7 +12351,7 @@ ${itemRows}
                             </span>
                           </div>
 
-                          <div className="max-h-[240px] overflow-y-auto space-y-2 pr-1">
+                          <div className="max-h-[40vh] overflow-y-auto space-y-2 pr-1">
                             {(() => {
                               // Grouped by Category rendering
                               if (bGroupBasket) {
@@ -12377,7 +12391,7 @@ ${itemRows}
 
                                         return (
                                           <div key={idx} className="bg-neutral-950 p-2.5 rounded-xl border border-neutral-800 space-y-2 hover:border-neutral-700 transition-colors">
-                                            <div className="flex items-center justify-between gap-2 text-xs">
+                                            <div className="flex flex-col gap-2 text-xs">
                                               <div className="min-w-0 flex-1">
                                                 <div className="flex items-center gap-1.5 flex-wrap">
                                                   <span className="font-bold text-zinc-100 truncate">{item.product.name}</span>
@@ -12391,7 +12405,7 @@ ${itemRows}
                                                 <span className="font-mono text-[11px] text-zinc-300 block mt-0.5">{qtyText}</span>
                                               </div>
 
-                                              <div className="flex items-center gap-1.5 shrink-0">
+                                              <div className="flex items-center gap-1.5 shrink-0 justify-end">
                                                 {/* Stepper */}
                                                 <div className="flex items-center gap-1 bg-neutral-900 px-1.5 py-0.5 rounded-lg border border-neutral-800">
                                                   <button
@@ -12411,7 +12425,7 @@ ${itemRows}
                                                           : { ...it, quantity: nextPcs };
                                                       }));
                                                     }}
-                                                    className="w-5 h-5 rounded bg-neutral-950 text-zinc-300 font-bold flex items-center justify-center text-xs hover:bg-neutral-800 cursor-pointer"
+                                                    className="w-8 h-8 rounded-md bg-neutral-950 text-zinc-200 font-black flex items-center justify-center text-sm hover:bg-neutral-800 cursor-pointer active:scale-90"
                                                   >
                                                     -
                                                   </button>
@@ -12437,7 +12451,7 @@ ${itemRows}
                                                           : { ...it, quantity: nextPcs };
                                                       }));
                                                     }}
-                                                    className="w-5 h-5 rounded bg-neutral-950 text-zinc-300 font-bold flex items-center justify-center text-xs hover:bg-neutral-800 cursor-pointer"
+                                                    className="w-8 h-8 rounded-md bg-neutral-950 text-zinc-200 font-black flex items-center justify-center text-sm hover:bg-neutral-800 cursor-pointer active:scale-90"
                                                   >
                                                     +
                                                   </button>
@@ -12588,7 +12602,7 @@ ${itemRows}
 
                                 return (
                                   <div key={idx} className="bg-neutral-950 p-2.5 rounded-xl border border-neutral-800 space-y-2 hover:border-neutral-700 transition-colors">
-                                    <div className="flex items-center justify-between gap-2 text-xs">
+                                    <div className="flex flex-col gap-2 text-xs">
                                       <div className="min-w-0 flex-1">
                                         <div className="flex items-center gap-1.5 flex-wrap">
                                           <span className="text-[10px] font-mono font-bold text-amber-500 bg-amber-500/10 px-1.5 py-0.5 rounded border border-amber-500/20">#{idx + 1}</span>
@@ -12606,7 +12620,7 @@ ${itemRows}
                                         <span className="font-mono text-[11px] text-zinc-300 block mt-0.5">{qtyText}</span>
                                       </div>
 
-                                      <div className="flex items-center gap-1.5 shrink-0">
+                                      <div className="flex items-center gap-1.5 shrink-0 justify-end">
                                         {/* Stepper */}
                                         <div className="flex items-center gap-1 bg-neutral-900 px-1.5 py-0.5 rounded-lg border border-neutral-800">
                                           <button
@@ -12626,7 +12640,7 @@ ${itemRows}
                                                   : { ...it, quantity: nextPcs };
                                               }));
                                             }}
-                                            className="w-5 h-5 rounded bg-neutral-950 text-zinc-300 font-bold flex items-center justify-center text-xs hover:bg-neutral-800 cursor-pointer"
+                                            className="w-8 h-8 rounded-md bg-neutral-950 text-zinc-200 font-black flex items-center justify-center text-sm hover:bg-neutral-800 cursor-pointer active:scale-90"
                                           >
                                             -
                                           </button>
@@ -12652,7 +12666,7 @@ ${itemRows}
                                                   : { ...it, quantity: nextPcs };
                                               }));
                                             }}
-                                            className="w-5 h-5 rounded bg-neutral-950 text-zinc-300 font-bold flex items-center justify-center text-xs hover:bg-neutral-800 cursor-pointer"
+                                            className="w-8 h-8 rounded-md bg-neutral-950 text-zinc-200 font-black flex items-center justify-center text-sm hover:bg-neutral-800 cursor-pointer active:scale-90"
                                           >
                                             +
                                           </button>
@@ -12792,17 +12806,12 @@ ${itemRows}
                       )}
                     </div>
                   ) : (
-                    <div className="bg-neutral-950 border border-dashed border-neutral-800 rounded-xl p-3 text-center shrink-0 space-y-1">
-                      <p className="text-xs text-zinc-400 font-bold">
-                        🪵 Cesta de Materiais Vazia
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        Escolha as madeiras acima e clique em <span className="text-amber-400 font-bold">+ Adicionar</span> ou use o <span className="text-emerald-400 font-bold">Decodificador WhatsApp</span> para preencher instantaneamente.
-                      </p>
-                    </div>
+                    <p className="text-[11px] text-zinc-500 text-center font-bold">
+                      🧺 Cesta vazia — abra uma madeira e toque em <span className="text-amber-400">+ Adicionar</span>
+                    </p>
                   )}
 
-                  <div className="flex gap-2.5 mt-auto pt-3 border-t border-neutral-800/80">
+                  <div className="flex gap-2">
                     <button 
                       onClick={() => setIsCreatingBudget(false)}
                       className="bg-neutral-800 hover:bg-neutral-750 text-zinc-350 font-extrabold px-5 py-3.5 rounded-xl cursor-pointer text-xs uppercase select-none transition-all active:scale-95 h-12 flex items-center justify-center font-sans border border-neutral-700/30"
@@ -12816,6 +12825,7 @@ ${itemRows}
                     >
                       Ver Total e Financeiro ➔
                     </button>
+                  </div>
                   </div>
                 </div>
               )}
@@ -15211,6 +15221,83 @@ ${itemRows}
                   <strong className="text-emerald-400">COMO FUNCIONA:</strong> Cole a mensagem de WhatsApp ou áudio transcrito do cliente. O motor reconhece dezenas de termos no singular/plural, diminutivo/aumentativo (<span className="text-amber-400 font-bold">"peças", "pc", "pç", "pecinhas"</span>, <span className="text-cyan-400 font-bold">"réguas", "reguinhas"</span>, <span className="text-teal-400 font-bold">"ripas", "ripinhas"</span>, <span className="text-amber-400 font-bold">"ripão", "ripaozinho", "ripões"</span>, <span className="text-lime-400 font-bold">"caibrinhos"</span>, <span className="text-purple-400 font-bold">"mourãozinho", "estacas"</span>, <span className="text-indigo-400 font-bold">"porteiras"</span>) e as medidas em metros/cm.
                 </div>
 
+                {/* Configuração da IA (chave do Gemini salva só neste aparelho) */}
+                <div className={`rounded-xl p-3 border ${hasAIKey ? 'bg-amber-950/20 border-amber-500/30' : 'bg-neutral-900/70 border-neutral-800'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-black uppercase tracking-wide text-amber-400 flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5" /> IA para pedidos bagunçados
+                      </span>
+                      <span className={`text-[10.5px] font-bold block mt-0.5 ${hasAIKey ? 'text-emerald-400' : 'text-zinc-400'}`}>
+                        {hasAIKey ? '✓ Ativa neste celular' : 'Não configurada — usando só o motor offline'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAIConfig(v => !v)}
+                      className="shrink-0 bg-neutral-950 border border-amber-500/40 text-amber-400 px-3 py-2 rounded-lg text-[10.5px] font-black uppercase cursor-pointer select-none active:scale-95"
+                    >
+                      {showAIConfig ? 'Fechar' : hasAIKey ? 'Trocar chave' : 'Configurar'}
+                    </button>
+                  </div>
+
+                  {showAIConfig && (
+                    <div className="mt-3 pt-3 border-t border-neutral-800 space-y-2.5 text-[11px] text-zinc-300 leading-relaxed">
+                      <p className="font-bold text-zinc-200">Faça uma vez só (é grátis):</p>
+                      <ol className="list-decimal pl-4 space-y-1">
+                        <li>
+                          Abra{' '}
+                          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-amber-400 underline font-bold">
+                            aistudio.google.com/apikey
+                          </a>{' '}
+                          com sua conta Google.
+                        </li>
+                        <li>Toque em <strong>Criar chave de API</strong> e copie a chave.</li>
+                        <li>Cole no campo abaixo e toque em <strong>Salvar</strong>.</li>
+                      </ol>
+                      <input
+                        type="password"
+                        autoComplete="off"
+                        value={aiKeyInput}
+                        onChange={(e) => setAiKeyInput(e.target.value)}
+                        placeholder={hasAIKey ? 'Chave salva (cole outra para trocar)' : 'Cole a chave aqui'}
+                        className="w-full bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-xs text-zinc-100 outline-none focus:border-amber-500 font-mono"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={!aiKeyInput.trim()}
+                          onClick={() => {
+                            setGeminiKey(aiKeyInput);
+                            setAiKeyInput('');
+                            setHasAIKey(true);
+                            setShowAIConfig(false);
+                            setParseError('');
+                            triggerNotification('✓ IA configurada! Agora toque em "Decodificar com IA".');
+                          }}
+                          className="flex-1 bg-amber-500 disabled:bg-neutral-800 disabled:text-zinc-500 text-neutral-950 font-black py-2.5 rounded-lg text-xs uppercase cursor-pointer select-none"
+                        >
+                          Salvar
+                        </button>
+                        {hasAIKey && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGeminiKey('');
+                              setHasAIKey(false);
+                              triggerNotification('Chave da IA removida deste celular.');
+                            }}
+                            className="bg-neutral-950 border border-rose-900/50 text-rose-400 font-black px-3 py-2.5 rounded-lg text-xs uppercase cursor-pointer select-none"
+                          >
+                            Remover
+                          </button>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-zinc-500">A chave fica guardada só neste celular. O texto do pedido e a lista de produtos são enviados ao Google para a IA ler.</p>
+                    </div>
+                  )}
+                </div>
+
                 {/* Variable Dictionary Accordion */}
                 <div className="bg-neutral-900/60 border border-neutral-800 rounded-xl p-2.5">
                   <button
@@ -15326,15 +15413,7 @@ ${itemRows}
                       setParseError('');
                       setIsDecodingAI(true);
                       try {
-                        const resp = await fetch('/api/decode-whatsapp', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ text: whatsappText })
-                        });
-                        if (!resp.ok) {
-                          throw new Error(`HTTP ${resp.status}`);
-                        }
-                        const data = await resp.json();
+                        const data = await decodeOrderWithAI(whatsappText, products);
                         const mapped = mapAIDecodedItemsToParsedOrder(
                           Array.isArray(data.items) ? data.items : [],
                           data.woodSpecies || 'Eucalipto',
@@ -15342,21 +15421,31 @@ ${itemRows}
                         );
                         if (mapped.length > 0) {
                           setParsedWhatsappItems(mapped);
-                          triggerNotification(`✨ ${mapped.length} materiais decodificados com IA!`);
+                          triggerNotification(`✨ ${mapped.length} materiais identificados pela IA! Confira antes de lançar.`);
                         } else {
                           const fallback = parseWhatsAppOrder(whatsappText, products);
                           setParsedWhatsappItems(fallback);
                           if (fallback.length === 0) {
-                            setParseError('Nenhum material estruturado encontrado no texto.');
+                            setParseError('A IA não encontrou nenhum material de madeira nesse texto.');
                           }
                         }
-                      } catch {
+                      } catch (err) {
                         const fallback = parseWhatsAppOrder(whatsappText, products);
                         setParsedWhatsappItems(fallback);
-                        if (fallback.length > 0) {
-                          triggerNotification(`⚡ IA indisponível offline; ${fallback.length} itens decodificados pelo motor local!`);
+                        if (err instanceof AIKeyMissingError) {
+                          setShowAIConfig(true);
+                          setParseError(
+                            fallback.length > 0
+                              ? `IA não configurada: ${fallback.length} itens lidos pelo motor offline. Confira as medidas, ou configure a IA acima.`
+                              : 'IA não configurada e o motor offline não entendeu o texto. Configure a chave da IA acima ou adicione manualmente.'
+                          );
                         } else {
-                          setParseError('Serviço de IA indisponível offline e nenhum padrão simples reconhecido. Adicione manualmente abaixo.');
+                          const msg = err instanceof Error ? err.message : 'Falha na IA.';
+                          setParseError(
+                            fallback.length > 0
+                              ? `${msg} Usei o motor offline (${fallback.length} itens) — confira as medidas.`
+                              : `${msg} Sem internet? Adicione manualmente abaixo.`
+                          );
                         }
                       } finally {
                         setIsDecodingAI(false);
@@ -15934,7 +16023,15 @@ ${itemRows}
                           };
                         });
 
-                        setBItems(prev => [...prev, ...itemsToAdd]);
+                        if (isCreatingBudget) {
+                          setBItems(prev => [...prev, ...itemsToAdd]);
+                        } else {
+                          // Veio de fora do orçamento: abre um orçamento novo já com os itens
+                          startNewBudget();
+                          setBItems(itemsToAdd);
+                        }
+                        setBWizardStep(1);
+                        setShowBasketDrawer(true);
                         setShowWhatsappImporter(false);
                         triggerNotification(`✓ ${itemsToAdd.length} itens lançados na cesta com sucesso!`);
                         onAddLog(`Decodificador WhatsApp: ${itemsToAdd.length} materiais decodificados e adicionados ao orçamento.`);
@@ -16994,7 +17091,8 @@ ${itemRows}
           }}
         />
 
-        {/* BOTTOM NAVIGATION BAR */}
+        {/* BOTTOM NAVIGATION BAR (some durante o Novo Orçamento pra sobrar tela) */}
+        {!isCreatingBudget && (
         <div className="h-18 border-t border-neutral-800 bg-neutral-950 flex justify-around items-center px-3 pb-1 shrink-0 z-10 text-xs font-sans">
           {[
             { id: 'dashboard', label: seniorMode ? 'Início' : 'Gestão Pro', icon: seniorMode ? LayoutDashboard : Factory },
@@ -17036,6 +17134,7 @@ ${itemRows}
             );
           })}
         </div>
+        )}
     </div>
   );
 }

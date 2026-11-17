@@ -320,6 +320,17 @@ function findCatalogMatch(
     description: 'Item de madeira serrada',
   };
 
+  // Bitola informada (ex: 6x16): procura no catálogo pelo nome, nas duas ordens (6x16 ou 16x6)
+  if (width && thickness && type !== 'tabua' && type !== 'prancha') {
+    const a = `${width}x${thickness}`;
+    const b = `${thickness}x${width}`;
+    const byName = catalogProducts.find(p => {
+      const n = stripAccents(p.name).replace(/\s+/g, '');
+      return new RegExp(`(^|[^\\d])(${a}|${b})([^\\d]|$)`).test(n);
+    });
+    if (byName) return byName;
+  }
+
   if (type === 'tora') {
     return (
       catalogProducts.find(p => p.unit === 'M3' && stripAccents(p.name).includes(woodLower)) ||
@@ -426,7 +437,7 @@ function normalizePortugueseOrderText(rawText: string): string {
   t = t.replace(/(\d+),(\d+)/g, '$1.$2');
 
   // 2. Expressões "X metros e meio" / "X e meio" / "X e meia" -> X.5
-  t = t.replace(/(\d+)\s*(?:metros?|mts?|m)?\s+e\s+mei[oa]\b/g, '$1.5m');
+  t = t.replace(/(\d+)\s*(?:metros?|mts?|m)?\s+e\s+mei[oa]\b(?!\s+(?:duzia|dz))/g, '$1.5m');
 
   // 3. Metros + centímetros colados (ex: 4m50 ou 2m20 -> 4.50m), SEM capturar "10m 30x6"
   t = t.replace(/(\d+)\s*m\s*(\d{2})(?!\s*[x*])\b/g, '$1.$2m');
@@ -435,6 +446,9 @@ function normalizePortugueseOrderText(rawText: string): string {
   t = t.replace(/\bmeia\s+(?:duzia|dz)\b/g, '6');
   t = t.replace(/\buma\s+(?:duzia|dz)\b/g, '12');
   t = t.replace(/(\d+)\s*(?:duzias?|dz)\b/g, (_m, n) => String((parseInt(n, 10) || 1) * 12));
+
+  // 4b. "c/" -> "com" (ex: "8 vigas 6x16 c/ 5 metros")
+  t = t.replace(/\bc\/\s*/g, 'com ');
 
   // 5. Seções tipo "11 por 6" ou "11 p/ 6" ou "11 * 6" -> "11x6"
   t = t.replace(/(\d+(?:\.\d+)?)\s*(?:por|p\/|\*)\s*(\d+(?:\.\d+)?)/g, '$1x$2');
@@ -487,6 +501,9 @@ function parseSingleClause(
   let processingText = clause;
   const localWood = detectWoodSpecies(clause) !== 'Eucalipto' ? detectWoodSpecies(clause) : globalWood;
   const woodLower = stripAccents(localWood);
+  // A espécie já foi detectada acima; tira "de eucalipto" etc. do meio do item
+  // pra não quebrar os padrões (ex: "8 toras de eucalipto 38cm com 5m").
+  processingText = processingText.replace(/\s+(?:de\s+)?(?:eucalipto|pinus|ipe|roxinho|cedro|itauba|cumaru|jatoba|garapeira)\b/g, ' ');
 
   const consumeMatch = (m: RegExpExecArray) => {
     const idx = m.index;
@@ -665,6 +682,15 @@ function parseSingleClause(
       'gi'
     );
     while ((match = patternB.exec(processingText)) !== null) {
+      // "12 peças 11x6 de 4 metros" NÃO é pedido em metro corrido: tem quantidade antes do nome.
+      // Só trata como metro corrido quando não há quantidade antes e a metragem é grande ou explícita.
+      const before = processingText.slice(0, match.index);
+      const hasLeadingQty = /\d\s*(?:de\s*)?$/.test(before.trimEnd()) || /\d+\s*(?:de\s+)?$/.test(before);
+      const explicitLinear = /lineares|corrid|\bml\b/.test(match[0]);
+      const metersPreview = parseLinearQty(match[3]);
+      if (hasLeadingQty || (!explicitLinear && metersPreview < 10)) {
+        continue;
+      }
       const w = match[1] ? parseInt(match[1], 10) : cat.defaultWidth;
       const th = match[2] ? parseInt(match[2], 10) : cat.defaultThickness;
       const totalMeters = parseLinearQty(match[3]);
@@ -822,6 +848,7 @@ export function parseWhatsAppOrder(rawText: string, catalogProducts: Product[]):
 
 export interface AIDecodedItemPayload {
   type: string;
+  productCode?: string;
   originalSnippet?: string;
   quantity: number;
   lengthMeters?: number;
@@ -907,7 +934,12 @@ export function mapAIDecodedItemsToParsedOrder(
     const th = raw.thicknessCm ? Number(raw.thicknessCm) : undefined;
     const diam = raw.diameterCm ? Number(raw.diameterCm) : undefined;
     const len = raw.lengthMeters ? Number(raw.lengthMeters) : (raw.isLinearOrder ? 1.0 : 3.0);
-    const matchedProd = findCatalogMatch(catalogProducts, itemType, woodLower, w, th);
+    // A IA cruza o item com o catálogo e devolve o código do produto; se o código existir, ele manda.
+    const codeFromAI = (raw.productCode || '').trim().toUpperCase();
+    const productByCode = codeFromAI
+      ? catalogProducts.find(p => p.code.trim().toUpperCase() === codeFromAI)
+      : undefined;
+    const matchedProd = productByCode || findCatalogMatch(catalogProducts, itemType, woodLower, w, th);
 
     return {
       id: 'ai_parsed_' + Math.random().toString(36).substring(2, 11),
