@@ -752,6 +752,9 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   // Draft PDF Preview State
   const [showDraftPdf, setShowDraftPdf] = useState(false);
   const [generatedImg, setGeneratedImg] = useState<string | null>(null);
+  // Imagem do orçamento aberta em tela cheia (pra mostrar ao cliente)
+  const [quoteViewer, setQuoteViewer] = useState<{ src: string; kind: 'draft' | 'saved'; fileName: string } | null>(null);
+  const [quoteZoom, setQuoteZoom] = useState(false);
   const [isGeneratingImg, setIsGeneratingImg] = useState(false);
 
   // Permissions State for Mobile/APK
@@ -1251,7 +1254,9 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     showImportSuccess,
     showWhatsappImporter,
     showQuickGuide,
-    navHistory
+    navHistory,
+    quoteViewer,
+    generatedImg
   ]);
 
   // Bind real device system environment listeners ONCE on app mount
@@ -1316,6 +1321,14 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   // Unified controller for native-like keys
   const handleNativeBack = () => {
     // 1. Prioritize overlays and modal dialogs first (close them without changing state or losing work)
+    if (quoteViewer) {
+      setQuoteViewer(null);
+      return;
+    }
+    if (generatedImg) {
+      setGeneratedImg(null);
+      return;
+    }
     if (showPdf) {
       setShowPdf(false);
       onAddLog('Navegação física: Fechou visualizador PDF.');
@@ -4925,40 +4938,76 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   };
 
   // Direct Native Share: Generates image offscreen and immediately launches native share sheet (extremely practical for Android)
-  // Gera a imagem do orçamento (card com a logo) e abre o compartilhar do Android
+  // Tira a "foto" do card do orçamento
+  const renderQuotePng = async (domId: string): Promise<string | null> => {
+    const el = document.getElementById(domId);
+    if (!el) return null;
+    await new Promise(r => setTimeout(r, 60));
+    return toPng(el, { pixelRatio: 2.25, backgroundColor: '#ffffff', cacheBust: true });
+  };
+
+  // Abre o compartilhar do Android (WhatsApp etc.) com a imagem
+  const shareQuotePng = async (dataUrl: string, fileName: string): Promise<boolean> => {
+    if (Capacitor.isNativePlatform()) {
+      const base64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+      const r = await Filesystem.writeFile({ path: fileName, data: base64, directory: Directory.Cache });
+      try {
+        await Share.share({ title: 'Orçamento', files: [r.uri], dialogTitle: 'Enviar orçamento' });
+      } catch {
+        /* usuário fechou a tela de compartilhar */
+      }
+      return true;
+    }
+    const file = base64ToFile(dataUrl, fileName);
+    try {
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file], title: 'Orçamento' });
+        return true;
+      }
+    } catch { /* cancelado */ }
+    // Navegador sem compartilhar: baixa o arquivo
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return true;
+  };
+
+  // Orçamento salvo: enviar direto ou abrir em tela cheia
   const handleSendQuoteImage = async (mode: 'share' | 'preview' = 'share') => {
     if (!viewingBudget) return;
-    const el = document.getElementById('quote-share-card');
-    if (!el) return;
     setIsGeneratingImg(true);
     try {
-      await new Promise(r => setTimeout(r, 60));
-      const dataUrl = await toPng(el, { pixelRatio: 2, backgroundColor: '#ffffff', cacheBust: true });
+      const dataUrl = await renderQuotePng('quote-share-card');
+      if (!dataUrl) return;
+      const fileName = `Orcamento_${viewingBudget.number}.png`;
       if (mode === 'preview') {
-        setGeneratedImg(dataUrl);
+        setQuoteZoom(false);
+        setQuoteViewer({ src: dataUrl, kind: 'saved', fileName });
         return;
       }
-      const fileName = `Orcamento_${viewingBudget.number}.png`;
-      if (Capacitor.isNativePlatform()) {
-        const base64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
-        const r = await Filesystem.writeFile({ path: fileName, data: base64, directory: Directory.Cache });
-        try {
-          await Share.share({ title: `Orçamento ${viewingBudget.number}`, files: [r.uri], dialogTitle: 'Enviar orçamento' });
-        } catch {
-          /* usuário fechou a tela de compartilhar */
-        }
-      } else {
-        const file = base64ToFile(dataUrl, fileName);
-        let shared = false;
-        try {
-          if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], title: `Orçamento ${viewingBudget.number}` });
-            shared = true;
-          }
-        } catch { /* cancelado */ }
-        if (!shared) setGeneratedImg(dataUrl);
-      }
+      await shareQuotePng(dataUrl, fileName);
       if (viewingBudget.status === 'Rascunho') changeBudgetStatus(viewingBudget.id, 'Aguardando Cliente');
+    } catch (err) {
+      console.error(err);
+      triggerNotification('Não consegui gerar a imagem do orçamento.');
+    } finally {
+      setIsGeneratingImg(false);
+    }
+  };
+
+  // Sem cadastrar nada: mostra o orçamento da cesta atual em tela cheia
+  const handleShowDraftQuote = async () => {
+    if (bItems.length === 0) {
+      triggerNotification('Adicione madeiras na cesta primeiro.');
+      return;
+    }
+    setIsGeneratingImg(true);
+    try {
+      const dataUrl = await renderQuotePng('quote-draft-card');
+      if (dataUrl) { setQuoteZoom(false); setQuoteViewer({ src: dataUrl, kind: 'draft', fileName: `Orcamento_${draftBudget.number}.png` }); }
     } catch (err) {
       console.error(err);
       triggerNotification('Não consegui gerar a imagem do orçamento.');
@@ -6134,6 +6183,151 @@ ${itemRows}
     return { totalPcs, totalVolM3, catCounts };
   }, [bItems]);
 
+  // Itens da cesta no formato do orçamento salvo
+  const basketToBudgetItems = (items: typeof bItems): BudgetItem[] => items.map(item => ({
+    productId: item.product.id,
+    productName: item.product.name,
+    price: item.product.price,
+    quantity: item.quantity,
+    unit: item.product.unit,
+    diameter: item.diameter,
+    thickness: item.thickness,
+    width: item.width,
+    length: item.length
+  }));
+
+  // Orçamento "de rascunho" montado da cesta atual, pra mostrar ao cliente sem cadastrar nada
+  const draftBudget: Budget = useMemo(() => {
+    const clientName = bClientSelectionMode === 'existing'
+      ? (bSelectedClient?.name || '')
+      : bNewClientName.trim();
+    return {
+      id: 'draft',
+      number: editingBudgetId ? (budgets.find(x => x.id === editingBudgetId)?.number || 'PRÉVIA') : nextBudgetNumber(),
+      clientId: bClientSelectionMode === 'existing' ? (bSelectedClient?.id || '') : '',
+      clientName,
+      status: 'Rascunho',
+      date: localDateISO(),
+      validityDays: typeof bValidity === 'number' ? bValidity : (parseInt(String(bValidity), 10) || 10),
+      items: basketToBudgetItems(bItems),
+      discount: typeof bDiscount === 'number' ? bDiscount : (parseFloat(String(bDiscount)) || 0),
+      freight: typeof bFreight === 'number' ? bFreight : (parseFloat(String(bFreight)) || 0),
+      observations: bObs,
+      subtotal: calculatedSubtotal,
+      total: calculatedTotal,
+      version: 1,
+      updateHistory: []
+    } as Budget;
+  }, [bItems, bDiscount, bFreight, bObs, bValidity, bNewClientName, bSelectedClient, bClientSelectionMode, calculatedSubtotal, calculatedTotal, budgets, editingBudgetId]);
+
+  // Desenho da imagem/PDF do orçamento (o mesmo pra prévia sem cadastro e pro orçamento salvo)
+  const renderQuoteCard = (b: Budget, domId: string) => {
+            const money = (n: number) => 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const client: { phone?: string; address?: string } | undefined = b.id === 'draft' && !b.clientId
+              ? { phone: bNewClientPhone, address: bNewClientAddress }
+              : clients.find(c => c.id === b.clientId);
+            const rows = b.items.map(it => ({ it, d: describeBudgetItem(it) }));
+            const subtotalV = rows.reduce((acc, r) => acc + r.d.total, 0);
+            const discV = subtotalV * ((b.discount || 0) / 100);
+            const RED = '#e3262f';
+            const DARK = '#26262a';
+            return (
+              <div style={{ position: 'fixed', left: -10000, top: 0, pointerEvents: 'none' }} aria-hidden="true">
+                <div id={domId} style={{ width: 480, background: '#ffffff', color: DARK, fontFamily: 'Roboto, "Noto Sans", Arial, sans-serif' }}>
+                  {/* Cabeçalho da empresa */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '20px 20px 16px' }}>
+                    <img src={companyProfile.logo || defaultLogoMark} alt="" style={{ width: 64, height: 64, objectFit: 'contain', flexShrink: 0 }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 23, fontWeight: 800, letterSpacing: 0.3, lineHeight: 1.05, textTransform: 'uppercase', color: DARK }}>
+                        {companyProfile.companyName || 'Orçamento'}
+                      </div>
+                      {companyProfile.slogan && (
+                        <div style={{ fontSize: 14, fontStyle: 'italic', fontWeight: 700, color: RED, marginTop: 2 }}>{companyProfile.slogan}</div>
+                      )}
+                      <div style={{ fontSize: 13, color: '#555', marginTop: 5, lineHeight: 1.4 }}>
+                        {companyProfile.phone && <span style={{ fontWeight: 700, color: DARK }}>WhatsApp {companyProfile.phone}</span>}
+                        {(companyProfile.cnpj || companyProfile.cpf) && <span>{companyProfile.phone ? '  •  ' : ''}{companyProfile.cnpj ? `CNPJ ${companyProfile.cnpj}` : `CPF ${companyProfile.cpf}`}</span>}
+                        {companyProfile.address && <div>{companyProfile.address}{companyProfile.cityState ? ` – ${companyProfile.cityState}` : ''}</div>}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Faixa vermelha */}
+                  <div style={{ background: RED, color: '#fff', padding: '10px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: 3 }}>ORÇAMENTO</span>
+                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Nº {b.number}  •  {b.date.split('-').reverse().join('/')}</span>
+                  </div>
+
+                  {/* Cliente */}
+                  <div style={{ padding: '16px 20px 4px', display: 'flex', justifyContent: 'space-between', gap: 14 }}>
+                    <div style={{ minWidth: 0, visibility: b.clientName ? 'visible' : 'hidden' }}>
+                      <div style={{ fontSize: 10.5, fontWeight: 700, color: '#888', letterSpacing: 1.2 }}>CLIENTE</div>
+                      <div style={{ fontSize: 19, fontWeight: 700, marginTop: 1 }}>{b.clientName}</div>
+                      {(client?.phone || client?.address) && (
+                        <div style={{ fontSize: 12.5, color: '#666', marginTop: 1 }}>
+                          {[client?.phone, client?.address].filter(Boolean).join('  •  ')}
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: 10.5, fontWeight: 700, color: '#888', letterSpacing: 1.2 }}>VALIDADE</div>
+                      <div style={{ fontSize: 15, fontWeight: 700, marginTop: 1 }}>{b.validityDays} dias</div>
+                    </div>
+                  </div>
+
+                  {/* Itens */}
+                  <div style={{ padding: '12px 20px 0' }}>
+                    <div style={{ display: 'flex', fontSize: 10.5, fontWeight: 700, color: '#888', letterSpacing: 1.2, padding: '0 8px 6px', borderBottom: `2px solid ${DARK}` }}>
+                      <span style={{ flex: 1 }}>MATERIAL</span>
+                      <span style={{ width: 62, textAlign: 'center' }}>QTD</span>
+                      <span style={{ width: 96, textAlign: 'right' }}>VALOR</span>
+                    </div>
+                    {rows.map(({ it, d }, i) => (
+                      <div key={i} style={{ display: 'flex', alignItems: 'center', padding: '9px 8px', background: i % 2 ? '#f6f6f7' : '#fff', borderBottom: '1px solid #ececee' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 15, fontWeight: 700, lineHeight: 1.25 }}>{it.productName.replace(/\s*\((pre[çc]o por cm|m³|m3)\)/gi, '')}</div>
+                          {d.measures && <div style={{ fontSize: 12, color: '#777', marginTop: 1 }}>{d.measures}</div>}
+                        </div>
+                        <span style={{ width: 62, textAlign: 'center', fontSize: 14, fontWeight: 600 }}>{d.qty}</span>
+                        <span style={{ width: 96, textAlign: 'right', fontSize: 15, fontWeight: 700 }}>{money(d.total)}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Totais */}
+                  <div style={{ padding: '14px 20px 0', display: 'flex', justifyContent: 'flex-end' }}>
+                    <div style={{ width: 270 }}>
+                      {(discV > 0 || b.freight > 0) && (
+                        <div style={{ fontSize: 13, color: '#555', padding: '0 10px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Subtotal</span><span>{money(subtotalV)}</span></div>
+                          {discV > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Desconto ({b.discount}%)</span><span>− {money(discV)}</span></div>}
+                          {b.freight > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Frete</span><span>{money(b.freight)}</span></div>}
+                        </div>
+                      )}
+                      <div style={{ background: DARK, color: '#fff', borderRadius: 12, padding: '11px 14px', marginTop: 6, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, letterSpacing: 2 }}>TOTAL</span>
+                        <span style={{ fontSize: 23, fontWeight: 800 }}>{money(b.total)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {b.observations && b.observations.trim() && (
+                    <div style={{ margin: '14px 20px 0', padding: '10px 12px', background: '#f6f6f7', borderLeft: `4px solid ${RED}`, borderRadius: 6, fontSize: 13, color: '#444' }}>
+                      <b style={{ color: DARK }}>Observações: </b>{b.observations}
+                    </div>
+                  )}
+
+                  {/* Rodapé */}
+                  <div style={{ marginTop: 20, background: DARK, color: '#fff', padding: '12px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
+                    <span style={{ fontWeight: 700 }}>{companyProfile.phone ? `Pedidos: ${companyProfile.phone}` : companyProfile.companyName}</span>
+                    <span style={{ opacity: 0.75 }}>Valores válidos por {b.validityDays} dias</span>
+                  </div>
+                  <div style={{ height: 5, background: RED }} />
+                </div>
+              </div>
+            );
+  };
+
   return (
     <div className="w-full h-screen bg-neutral-900 text-neutral-100 flex flex-col font-sans relative text-sm overflow-hidden">
       
@@ -6179,7 +6373,7 @@ ${itemRows}
                 </AnimatePresence>
               </div>
               
-              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.06</span>
+              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.07</span>
             </div>
           </motion.div>
         )}
@@ -6253,6 +6447,58 @@ ${itemRows}
         >
           ⚠️ Memória do app cheia — a última alteração pode não ter sido salva. Toque aqui.
         </button>
+      )}
+
+      {/* ORÇAMENTO EM TELA CHEIA (pra mostrar ao cliente) */}
+      {quoteViewer && (
+        <div className="fixed inset-0 z-[300] bg-black flex flex-col">
+          <div className="flex items-center justify-between px-4 py-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setQuoteViewer(null)}
+              className="flex items-center gap-1 text-zinc-200 text-sm font-semibold cursor-pointer"
+            >
+              <ChevronLeft className="w-5 h-5" /> Voltar
+            </button>
+            <span className="text-xs text-zinc-500">{quoteViewer.kind === 'draft' ? 'Prévia — ainda não salvo' : 'Orçamento salvo'}</span>
+          </div>
+          <div className="flex-1 overflow-auto overscroll-contain px-2">
+            <img
+              src={quoteViewer.src}
+              alt="Orçamento"
+              onClick={() => setQuoteZoom(z => !z)}
+              style={{ width: quoteZoom ? '170%' : '100%', maxWidth: 'none' }}
+              className="h-auto rounded-lg bg-white"
+            />
+            <p className="text-center text-[11px] text-zinc-500 py-2">Toque na imagem pra {quoteZoom ? 'diminuir' : 'ampliar'}</p>
+          </div>
+          <div className="shrink-0 p-3 grid gap-2 bg-black border-t border-neutral-900" style={{ gridTemplateColumns: quoteViewer.kind === 'draft' ? '1fr 1fr' : '1fr' }}>
+            <button
+              type="button"
+              onClick={async () => {
+                await shareQuotePng(quoteViewer.src, quoteViewer.fileName);
+                if (quoteViewer.kind === 'saved' && viewingBudget && viewingBudget.status === 'Rascunho') {
+                  changeBudgetStatus(viewingBudget.id, 'Aguardando Cliente');
+                }
+              }}
+              className="bg-emerald-500 text-neutral-950 font-bold py-3.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
+            >
+              <Share2 className="w-4 h-4" /> Enviar
+            </button>
+            {quoteViewer.kind === 'draft' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuoteViewer(null);
+                  setBWizardStep(3);
+                }}
+                className="bg-zinc-100 text-neutral-950 font-bold py-3.5 rounded-xl text-sm cursor-pointer active:scale-[0.98]"
+              >
+                Salvar orçamento
+              </button>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Advanced Technical Settings panel */}
@@ -12962,15 +13208,18 @@ ${itemRows}
                     </div>
                   </div>
 
-                  {/* Draft PDF Preview Button inside Wizard */}
+                  {/* Mostrar o orçamento pro cliente em tela cheia, sem cadastrar nada */}
                   <div className="mt-2.5">
                     <button
                       type="button"
-                      onClick={() => setShowDraftPdf(true)}
-                      className="w-full bg-neutral-900 border border-neutral-800 hover:bg-neutral-850 hover:border-amber-500/40 text-amber-500 font-extrabold py-3 px-3 rounded-xl text-[10px] uppercase tracking-wider cursor-pointer active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 shadow"
+                      disabled={isGeneratingImg}
+                      onClick={handleShowDraftQuote}
+                      className="w-full bg-zinc-100 text-neutral-950 font-bold py-4 px-3 rounded-xl text-sm cursor-pointer active:scale-[0.98] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
                     >
-                      <span>📋 Ver Prévia / Copiar Rascunho sem Cadastro</span>
+                      <Eye className="w-5 h-5" />
+                      <span>{isGeneratingImg ? 'Gerando...' : 'Mostrar orçamento ao cliente'}</span>
                     </button>
+                    <p className="text-[11px] text-zinc-500 text-center mt-1.5">Abre a imagem em tela cheia. Não precisa cadastrar o cliente.</p>
                   </div>
 
                   <div className="flex gap-2.5 mt-auto pt-3 border-t border-neutral-800/80">
@@ -13376,7 +13625,7 @@ ${itemRows}
                       <Copy className="w-3.5 h-3.5 text-zinc-400" /> Copiar
                     </button>
                     <button 
-                      onClick={() => setShowPdf(true)}
+                      onClick={handleSendQuotePdf}
                       className="bg-neutral-800 text-zinc-200 px-3 py-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer hover:bg-neutral-750 transition-all active:scale-95 border border-neutral-700"
                     >
                       <FileDown className="w-4 h-4 text-zinc-400" /> PDF
@@ -13971,112 +14220,9 @@ ${itemRows}
           )}
 
           {/* ========================================================================= */}
-          {/* IMAGEM DO ORÇAMENTO (PNG pro WhatsApp) — fica fora da tela, só é "fotografada" */}
-          {viewingBudget && (() => {
-            const b = viewingBudget;
-            const money = (n: number) => 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            const client = clients.find(c => c.id === b.clientId);
-            const rows = b.items.map(it => ({ it, d: describeBudgetItem(it) }));
-            const subtotalV = rows.reduce((acc, r) => acc + r.d.total, 0);
-            const discV = subtotalV * ((b.discount || 0) / 100);
-            const RED = '#e3262f';
-            const DARK = '#26262a';
-            return (
-              <div style={{ position: 'fixed', left: -10000, top: 0, pointerEvents: 'none' }} aria-hidden="true">
-                <div id="quote-share-card" style={{ width: 720, background: '#ffffff', color: DARK, fontFamily: 'Roboto, "Noto Sans", Arial, sans-serif' }}>
-                  {/* Cabeçalho da empresa */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 22, padding: '30px 36px 24px' }}>
-                    <img src={companyProfile.logo || defaultLogoMark} alt="" style={{ width: 92, height: 92, objectFit: 'contain', flexShrink: 0 }} />
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: 0.5, lineHeight: 1.05, textTransform: 'uppercase', color: DARK }}>
-                        {companyProfile.companyName || 'Orçamento'}
-                      </div>
-                      {companyProfile.slogan && (
-                        <div style={{ fontSize: 18, fontStyle: 'italic', fontWeight: 700, color: RED, marginTop: 4 }}>{companyProfile.slogan}</div>
-                      )}
-                      <div style={{ fontSize: 15, color: '#555', marginTop: 8, lineHeight: 1.45 }}>
-                        {companyProfile.phone && <span style={{ fontWeight: 700, color: DARK }}>WhatsApp {companyProfile.phone}</span>}
-                        {(companyProfile.cnpj || companyProfile.cpf) && <span>{companyProfile.phone ? '  •  ' : ''}{companyProfile.cnpj ? `CNPJ ${companyProfile.cnpj}` : `CPF ${companyProfile.cpf}`}</span>}
-                        {companyProfile.address && <div>{companyProfile.address}{companyProfile.cityState ? ` – ${companyProfile.cityState}` : ''}</div>}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Faixa vermelha */}
-                  <div style={{ background: RED, color: '#fff', padding: '14px 36px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: 22, fontWeight: 800, letterSpacing: 4 }}>ORÇAMENTO</span>
-                    <span style={{ fontSize: 15, fontWeight: 600 }}>Nº {b.number}  •  {b.date.split('-').reverse().join('/')}</span>
-                  </div>
-
-                  {/* Cliente */}
-                  <div style={{ padding: '22px 36px 6px', display: 'flex', justifyContent: 'space-between', gap: 20 }}>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: '#888', letterSpacing: 1.5 }}>CLIENTE</div>
-                      <div style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>{b.clientName}</div>
-                      {(client?.phone || client?.address) && (
-                        <div style={{ fontSize: 14, color: '#666', marginTop: 2 }}>
-                          {[client?.phone, client?.address].filter(Boolean).join('  •  ')}
-                        </div>
-                      )}
-                    </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontSize: 12, fontWeight: 700, color: '#888', letterSpacing: 1.5 }}>VALIDADE</div>
-                      <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{b.validityDays} dias</div>
-                    </div>
-                  </div>
-
-                  {/* Itens */}
-                  <div style={{ padding: '16px 36px 0' }}>
-                    <div style={{ display: 'flex', fontSize: 12, fontWeight: 700, color: '#888', letterSpacing: 1.5, padding: '0 14px 8px', borderBottom: `2px solid ${DARK}` }}>
-                      <span style={{ flex: 1 }}>MATERIAL</span>
-                      <span style={{ width: 110, textAlign: 'center' }}>QTD</span>
-                      <span style={{ width: 130, textAlign: 'right' }}>VALOR</span>
-                    </div>
-                    {rows.map(({ it, d }, i) => (
-                      <div key={i} style={{ display: 'flex', alignItems: 'center', padding: '12px 14px', background: i % 2 ? '#f6f6f7' : '#fff', borderBottom: '1px solid #ececee' }}>
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 17, fontWeight: 700, lineHeight: 1.25 }}>{it.productName.replace(/\s*\((pre[çc]o por cm|m³|m3)\)/gi, '')}</div>
-                          {d.measures && <div style={{ fontSize: 13.5, color: '#777', marginTop: 2 }}>{d.measures}</div>}
-                        </div>
-                        <span style={{ width: 110, textAlign: 'center', fontSize: 16, fontWeight: 600 }}>{d.qty}</span>
-                        <span style={{ width: 130, textAlign: 'right', fontSize: 17, fontWeight: 700 }}>{money(d.total)}</span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {/* Totais */}
-                  <div style={{ padding: '18px 36px 0', display: 'flex', justifyContent: 'flex-end' }}>
-                    <div style={{ width: 330 }}>
-                      {(discV > 0 || b.freight > 0) && (
-                        <div style={{ fontSize: 15, color: '#555', padding: '0 14px' }}>
-                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Subtotal</span><span>{money(subtotalV)}</span></div>
-                          {discV > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Desconto ({b.discount}%)</span><span>− {money(discV)}</span></div>}
-                          {b.freight > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Frete</span><span>{money(b.freight)}</span></div>}
-                        </div>
-                      )}
-                      <div style={{ background: DARK, color: '#fff', borderRadius: 12, padding: '14px 16px', marginTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                        <span style={{ fontSize: 16, fontWeight: 700, letterSpacing: 2 }}>TOTAL</span>
-                        <span style={{ fontSize: 28, fontWeight: 800 }}>{money(b.total)}</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {b.observations && b.observations.trim() && (
-                    <div style={{ margin: '20px 36px 0', padding: '12px 16px', background: '#f6f6f7', borderLeft: `4px solid ${RED}`, borderRadius: 6, fontSize: 15, color: '#444' }}>
-                      <b style={{ color: DARK }}>Observações: </b>{b.observations}
-                    </div>
-                  )}
-
-                  {/* Rodapé */}
-                  <div style={{ marginTop: 28, background: DARK, color: '#fff', padding: '16px 36px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14 }}>
-                    <span style={{ fontWeight: 700 }}>{companyProfile.phone ? `Pedidos: ${companyProfile.phone}` : companyProfile.companyName}</span>
-                    <span style={{ opacity: 0.75 }}>Valores válidos por {b.validityDays} dias</span>
-                  </div>
-                  <div style={{ height: 6, background: RED }} />
-                </div>
-              </div>
-            );
-          })()}
+          {/* IMAGEM DO ORÇAMENTO (fica fora da tela, só é "fotografada") */}
+          {viewingBudget && renderQuoteCard(viewingBudget, 'quote-share-card')}
+          {isCreatingBudget && !viewingBudget && bItems.length > 0 && renderQuoteCard(draftBudget, 'quote-draft-card')}
 
           {/* OFFSCREEN CLEAN COMMERCIAL QUOTATION CARDS FOR HIGH-RES EXPORT (PNG/PDF)  */}
           {/* ========================================================================= */}
