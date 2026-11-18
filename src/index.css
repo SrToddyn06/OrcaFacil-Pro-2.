@@ -1,12 +1,96 @@
 @import "tailwindcss";
 
-/* Fonte explícita: no WebView de alguns Android (ex: Xiaomi) a fonte padrão
-   caía pra uma serifada. Roboto já vem instalada em todo Android. */
+/* =====================================================================
+   TEMA DA MARCA (Ronildo Madeiras) — visual minimalista
+   O app tem milhares de classes "amber"/"yellow"/"indigo" espalhadas.
+   Em vez de reescrever tela por tela, o tema troca as paletas aqui:
+   - amber  -> vermelho da marca (botões principais, seleção)
+   - indigo -> grafite da marca (botões secundários)
+   - textos que eram amarelos viram claros/neutros (menos poluição)
+   ===================================================================== */
 @theme {
   --font-sans: "Roboto", "Noto Sans", "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Roboto", "Noto Sans", "Segoe UI", -apple-system, Arial, sans-serif;
+
+  --color-amber-50: #fef2f2;
+  --color-amber-100: #fde3e3;
+  --color-amber-200: #fbcaca;
+  --color-amber-300: #f7a8aa;
+  --color-amber-400: #f07a7e;
+  --color-amber-500: #e3262f;
+  --color-amber-600: #c81e27;
+  --color-amber-700: #a7181f;
+  --color-amber-800: #7f1419;
+  --color-amber-900: #5c1013;
+  --color-amber-950: #2b0709;
+
+  --color-indigo-50: #f4f4f5;
+  --color-indigo-100: #e4e4e7;
+  --color-indigo-200: #d4d4d8;
+  --color-indigo-300: #c4c4c9;
+  --color-indigo-400: #a1a1aa;
+  --color-indigo-500: #52525b;
+  --color-indigo-600: #3a3a3c;
+  --color-indigo-700: #2f2f31;
+  --color-indigo-800: #26262a;
+  --color-indigo-900: #1d1d20;
+  --color-indigo-950: #141416;
+
+  --color-yellow-400: #fafafa;
+  --color-yellow-500: #fafafa;
+
+  --color-neutral-850: #1c1c1e;
+  --color-neutral-905: #121214;
 }
 
 html,
 body {
   font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  background: #0b0b0c;
+}
+
+/* Números alinhados (preços, metragens) sem cara de "código" */
+.font-mono {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0 !important;
+}
+
+/* Tipografia mais leve: o app inteiro era em peso 900 e caixa alta espaçada */
+.font-black { font-weight: 750; }
+.font-extrabold { font-weight: 650; }
+.tracking-wider { letter-spacing: 0.02em; }
+.tracking-widest { letter-spacing: 0.05em; }
+.tracking-wide { letter-spacing: 0.01em; }
+
+/* Textos amarelos/vermelhos claros viram neutros: a cor fica só nos botões */
+.text-amber-200, .text-amber-300, .text-amber-400, .text-amber-500, .text-amber-600 { color: #f4f4f5; }
+
+/* Botão na cor da marca: texto branco (antes era preto em amarelo) */
+.bg-amber-500, .bg-amber-600, .bg-amber-500 *, .bg-amber-600 * {
+  color: #fff;
+}
+.bg-amber-500 .fill-neutral-950 { fill: #fff; }
+.bg-amber-500 .stroke-neutral-950 { stroke: #fff; }
+
+/* Bordas coloridas mais discretas */
+[class*="border-amber-"] { border-color: #2a2a2e; }
+.border-amber-400, .border-amber-500 { border-color: #e3262f; }
+[class*="border-indigo-"] { border-color: #2f2f31; }
+
+/* Gradientes chamativos viram superfícies lisas */
+[class*="bg-gradient-to-"][class*="from-amber"],
+[class*="bg-gradient-to-"][class*="from-indigo"] {
+  background-image: none;
+  background-color: #18181b;
+}
+
+/* Sombras coloridas exageradas */
+[class*="shadow-amber"], [class*="shadow-emerald"], [class*="shadow-indigo"] {
+  --tw-shadow-color: rgba(0, 0, 0, 0.35);
+}
+
+[class*="bg-gradient-to-"][class*="from-amber"],
+[class*="bg-gradient-to-"][class*="from-amber"] * {
+  color: #f4f4f5;
 }

@@ -12,7 +12,7 @@ import {
   Building, Building2, User, UserPlus, UserCheck, Contact, Phone, MapPin, Mail, Truck, Printer, Eye, Sparkles, Wand2,
   Bot, XCircle, Save, BookOpen, Lightbulb, Compass, Scale, Box, Columns, RotateCcw, Package, PackagePlus,
   PackageCheck, DoorClosed, Table, LayoutGrid, X, Layers, ChevronDown, ChevronUp, Filter, Tag, Briefcase, ShoppingCart,
-  Factory, Download, Upload
+  Factory, Download, Upload, Image as ImageIcon
 } from 'lucide-react';
 import { ModeSelectorModal } from './ModeSelectorModal';
 import { CompleteModeModule, INITIAL_BATCHES, INITIAL_INVENTORY } from './CompleteModeModule';
@@ -46,6 +46,7 @@ import {
   calculateParsedItemValues
 } from '../utils/whatsappOrderParser';
 import { saveAndShareTextFile, savePdfDoc } from '../utils/nativeFile';
+import defaultLogoMark from '../assets/brand/logo-mark.png';
 import { writeAutoBackup, getLastAutoBackup, isAutoBackupAvailable, localStorageUsageKB, AutoBackupInfo } from '../utils/autoBackup';
 import { decodeOrderWithAI, AIKeyMissingError, getGeminiKey, setGeminiKey } from '../utils/aiOrderDecoder';
 
@@ -519,6 +520,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     email: string;
     address: string;
     cityState: string;
+    slogan?: string;
+    logo?: string; // dataURL da logo enviada pelo usuário (vazio = logo padrão)
   }>(() => {
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
@@ -539,21 +542,28 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
           Object.keys(fake).forEach(k => {
             if (p[k] === fake[k]) p[k] = '';
           });
-          return { companyName: '', ownerName: '', cnpj: '', cpf: '', phone: '', email: '', address: '', cityState: '', ...p };
+          const merged = { companyName: '', ownerName: '', cnpj: '', cpf: '', phone: '', email: '', address: '', cityState: '', slogan: '', logo: '', ...p };
+          // Dados da empresa (da logo): só preenche o que estiver vazio
+          if (!merged.companyName) merged.companyName = 'Ronildo Madeiras';
+          if (!merged.phone) merged.phone = '(31) 98341-9191';
+          if (!merged.slogan) merged.slogan = 'Qualidade e preço justo!';
+          return merged;
         }
       }
     } catch (e) {
       console.warn('Erro ao carregar companyProfile:', e);
     }
     return {
-      companyName: '',
+      companyName: 'Ronildo Madeiras',
       ownerName: '',
       cnpj: '',
       cpf: '',
-      phone: '',
+      phone: '(31) 98341-9191',
       email: '',
       address: '',
-      cityState: ''
+      cityState: '',
+      slogan: 'Qualidade e preço justo!',
+      logo: ''
     };
   });
 
@@ -4552,6 +4562,9 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     setBudgets([cleanBudget, ...budgets]);
     setIsCreatingBudget(false);
     setEditingBudgetId(null);
+    // Abre o orçamento salvo já com os botões de envio
+    setActiveTab('budgets');
+    setViewingBudget(cleanBudget);
     
     // Reset draft fields
     setBSelectedClient(null);
@@ -4602,6 +4615,29 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     setViewingBudget(cloned);
     triggerNotification(`Nova versão ${cloned.number} gerada para ajustes!`);
     onAddLog(`Histórico de versionamento: Clonado ${original.number} criando versão ${original.version + 1}.`);
+  };
+
+  // Descrição e total de uma linha do orçamento salvo (mesma regra das telas e do PDF)
+  const describeBudgetItem = (it: BudgetItem): { qty: string; measures: string; total: number } => {
+    const fmt = (n: number) => String(n).replace('.', ',');
+    if (it.unit === 'M3' && it.diameter && it.length) {
+      const v = parseCubicMeters(it.diameter, it.length);
+      const pcs = Math.round(it.quantity / (v || 1));
+      return { qty: `${pcs} tora${pcs > 1 ? 's' : ''}`, measures: `Ø${it.diameter}cm × ${fmt(it.length)}m • ${it.quantity.toFixed(3).replace('.', ',')} m³`, total: it.price * it.quantity };
+    }
+    if (it.unit === 'M3_BLOCO' && it.thickness && it.width && it.length) {
+      const v = (it.thickness * it.width * it.length) / 10000;
+      return { qty: `${it.quantity} pç`, measures: `${fmt(it.thickness)}×${fmt(it.width)}cm × ${fmt(it.length)}m`, total: v * it.price * it.quantity };
+    }
+    if ((it.unit === 'TABUA' || it.unit === 'PRANCHA') && it.width && it.length) {
+      return { qty: `${it.quantity} pç`, measures: `${fmt(it.width)}cm larg × ${fmt(it.length)}m${it.thickness ? ` • ${fmt(it.thickness)}cm esp` : ''}`, total: it.width * it.price * it.length * it.quantity };
+    }
+    if (it.unit === 'M' && it.length) {
+      if (it.length === 1) return { qty: `${fmt(it.quantity)} m`, measures: 'metro corrido', total: it.price * it.quantity };
+      return { qty: `${it.quantity} pç`, measures: `${fmt(it.length)}m cada`, total: it.price * it.length * it.quantity };
+    }
+    if (it.unit === 'MIL') return { qty: `${it.quantity}`, measures: 'milheiro', total: it.price * (it.quantity / 1000) };
+    return { qty: `${it.quantity} ${it.unit === 'UN' || !it.unit ? 'pç' : it.unit.toLowerCase()}`, measures: '', total: it.price * it.quantity };
   };
 
   const computeBudgetVolumeM3 = (budgetItems: BudgetItem[]): number => {
@@ -4889,6 +4925,89 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   };
 
   // Direct Native Share: Generates image offscreen and immediately launches native share sheet (extremely practical for Android)
+  // Gera a imagem do orçamento (card com a logo) e abre o compartilhar do Android
+  const handleSendQuoteImage = async (mode: 'share' | 'preview' = 'share') => {
+    if (!viewingBudget) return;
+    const el = document.getElementById('quote-share-card');
+    if (!el) return;
+    setIsGeneratingImg(true);
+    try {
+      await new Promise(r => setTimeout(r, 60));
+      const dataUrl = await toPng(el, { pixelRatio: 2, backgroundColor: '#ffffff', cacheBust: true });
+      if (mode === 'preview') {
+        setGeneratedImg(dataUrl);
+        return;
+      }
+      const fileName = `Orcamento_${viewingBudget.number}.png`;
+      if (Capacitor.isNativePlatform()) {
+        const base64 = dataUrl.substring(dataUrl.indexOf(',') + 1);
+        const r = await Filesystem.writeFile({ path: fileName, data: base64, directory: Directory.Cache });
+        try {
+          await Share.share({ title: `Orçamento ${viewingBudget.number}`, files: [r.uri], dialogTitle: 'Enviar orçamento' });
+        } catch {
+          /* usuário fechou a tela de compartilhar */
+        }
+      } else {
+        const file = base64ToFile(dataUrl, fileName);
+        let shared = false;
+        try {
+          if (navigator.canShare && navigator.canShare({ files: [file] })) {
+            await navigator.share({ files: [file], title: `Orçamento ${viewingBudget.number}` });
+            shared = true;
+          }
+        } catch { /* cancelado */ }
+        if (!shared) setGeneratedImg(dataUrl);
+      }
+      if (viewingBudget.status === 'Rascunho') changeBudgetStatus(viewingBudget.id, 'Aguardando Cliente');
+    } catch (err) {
+      console.error(err);
+      triggerNotification('Não consegui gerar a imagem do orçamento.');
+    } finally {
+      setIsGeneratingImg(false);
+    }
+  };
+
+  // PDF de verdade com o mesmo visual da imagem (A4)
+  const handleSendQuotePdf = async () => {
+    if (!viewingBudget) return;
+    const el = document.getElementById('quote-share-card');
+    if (!el) return;
+    setIsGeneratingImg(true);
+    try {
+      const dataUrl = await toPng(el, { pixelRatio: 2, backgroundColor: '#ffffff', cacheBust: true });
+      const img = new Image();
+      await new Promise<void>((res, rej) => { img.onload = () => res(); img.onerror = rej; img.src = dataUrl; });
+      const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+      const pageW = 210, pageH = 297, margin = 8;
+      const w = pageW - margin * 2;
+      const h = (img.height * w) / img.width;
+      if (h <= pageH - margin * 2) {
+        doc.addImage(dataUrl, 'PNG', margin, margin, w, h);
+      } else {
+        // Orçamento comprido: fatia a imagem em páginas
+        const sliceHpx = Math.floor(((pageH - margin * 2) * img.width) / w);
+        for (let y = 0, page = 0; y < img.height; y += sliceHpx, page++) {
+          const c = document.createElement('canvas');
+          c.width = img.width;
+          c.height = Math.min(sliceHpx, img.height - y);
+          c.getContext('2d')?.drawImage(img, 0, y, img.width, c.height, 0, 0, img.width, c.height);
+          if (page > 0) doc.addPage();
+          doc.addImage(c.toDataURL('image/png'), 'PNG', margin, margin, w, (c.height * w) / img.width);
+        }
+      }
+      const saved = await savePdfDoc(doc, `Orcamento_${viewingBudget.number}.pdf`);
+      if (saved.ok) {
+        triggerNotification(`📄 PDF pronto: ${saved.where}`);
+        if (viewingBudget.status === 'Rascunho') changeBudgetStatus(viewingBudget.id, 'Aguardando Cliente');
+      }
+    } catch (err) {
+      console.error(err);
+      triggerNotification('Não consegui gerar o PDF.');
+    } finally {
+      setIsGeneratingImg(false);
+    }
+  };
+
   const handleDirectShareImage = async (elementId: string) => {
     const el = document.getElementById(elementId);
     if (!el) {
@@ -5773,32 +5892,41 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       return `• *_Item #${idx + 1}_: ${it.productName}*\n  Quantidade: *${qtyDisplay}*\n  Preço Unitário: *${priceDisplay}*\n  Subtotal: *R$ ${rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*`;
     }).join('\n\n');
 
+    const money = (n: number) => 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const signature = [companyProfile.companyName, companyProfile.phone].filter(Boolean).join(' • ');
+
     if (selectedMsgTemplate === 'simples') {
-      return `Olá, *${viewingBudget.clientName}*! Segue link para visualizar seu orçamento número *${viewingBudget.number}* feito hoje. Valor Total: *R$ ${viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*. Atenciosamente, seu vendedor.`;
+      return `Olá, ${viewingBudget.clientName}! Seu orçamento *${viewingBudget.number}* ficou em *${money(viewingBudget.total)}*. Válido por ${viewingBudget.validityDays} dias. Qualquer dúvida, é só chamar!${signature ? `\n\n${signature}` : ''}`;
     }
 
     if (selectedMsgTemplate === 'comercial') {
-      return `Prezado(a) *${viewingBudget.clientName}*,
-
-Temos ótimas notícias! Elaboramos seu orçamento *${viewingBudget.number}* com as melhores condições e descontos de estoque disponíveis.
-
-📅 *Emitido em:* ${dateFormatted}
-⏳ *Validade:* ${viewingBudget.validityDays} dias úteis
-📍 *Endereço de Entrega:* ${clientAddress}
-${viewingBudget.gpsCoords ? `🛰️ *GPS de Origem:* ${viewingBudget.gpsCoords}\n` : ''}
----
-📦 *ITENS DO ORÇAMENTO:*
-${itemRows}
----
-
-🔹 *Subtotal:* R$ ${viewingBudget.subtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-🏷️ *Desconto (${viewingBudget.discount}%):* -R$ ${discountAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-🚚 *Frete:* R$ ${viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-📊 *VALOR LÍQUIDO TOTAL:* *R$ ${viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*
-
-Garantimos envio imediato após confirmação do faturamento. Para aprovar, basta responder esta mensagem com *Aprovado*!
-
-Aguardamos seu retorno.`;
+      const lines = viewingBudget.items.map(it => {
+        const d = describeBudgetItem(it);
+        const name = it.productName.replace(/\s*\((pre[çc]o por cm|m³|m3)\)/gi, '');
+        return `• ${name} — ${d.qty}${d.measures ? `, ${d.measures}` : ''} — ${money(d.total)}`;
+      }).join('\n');
+      const sub = viewingBudget.items.reduce((acc, it) => acc + describeBudgetItem(it).total, 0);
+      const disc = sub * ((viewingBudget.discount || 0) / 100);
+      const extras = [
+        disc > 0 || viewingBudget.freight > 0 ? `Subtotal: ${money(sub)}` : '',
+        disc > 0 ? `Desconto (${viewingBudget.discount}%): −${money(disc)}` : '',
+        viewingBudget.freight > 0 ? `Frete: ${money(viewingBudget.freight)}` : ''
+      ].filter(Boolean).join('\n');
+      return [
+        companyProfile.companyName ? `*${companyProfile.companyName}*` : '',
+        `Orçamento *${viewingBudget.number}* – ${dateFormatted}`,
+        '',
+        `Olá, ${viewingBudget.clientName}! Segue seu orçamento:`,
+        '',
+        lines,
+        '',
+        extras,
+        `*Total: ${money(viewingBudget.total)}*`,
+        '',
+        viewingBudget.observations ? `Obs.: ${viewingBudget.observations}\n` : '',
+        `Válido por ${viewingBudget.validityDays} dias. Qualquer dúvida, é só chamar!`,
+        companyProfile.phone ? companyProfile.phone : ''
+      ].filter((l, i, arr) => !(l === '' && arr[i - 1] === '')).join('\n').replace(/\n{3,}/g, '\n\n').trim();
     }
 
     // Detalhado
@@ -5834,7 +5962,7 @@ ${itemRows}
 ✍ *Observações:* _${viewingBudget.observations || 'Nenhuma'}_
 
 "Este documento constitui um orçamento comercial formalizado emitido eletronicamente pela Plataforma OrçaFacil Pro."`;
-  }, [viewingBudget, selectedMsgTemplate, clients]);
+  }, [viewingBudget, selectedMsgTemplate, clients, companyProfile]);
 
   // SQL console execute simulation
   const handleQueryRun = (tblName: string) => {
@@ -6020,13 +6148,9 @@ ${itemRows}
             className="absolute inset-0 bg-neutral-950 z-[999] flex flex-col items-center justify-center p-6 text-center"
           >
             <div className="flex flex-col items-center max-w-xs w-full">
-              {/* Logo icon */}
-              <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-amber-500 to-amber-700 flex items-center justify-center shadow-2xl shadow-amber-500/20 mb-6 border border-amber-450/35">
-                <span className="text-neutral-950 font-black text-2xl font-sans">O</span>
-              </div>
-              
-              <h1 className="text-xl font-black text-zinc-150 uppercase tracking-widest font-sans">OrçaFácil Pro</h1>
-              <p className="text-xs text-zinc-400 mt-1 font-semibold">Sistema de Cubagem de Madeira</p>
+              <img src={companyProfile.logo || defaultLogoMark} alt="" className="w-20 h-20 rounded-full object-contain mb-5" />
+              <h1 className="text-xl font-bold text-white">{companyProfile.companyName || 'OrçaFácil Pro'}</h1>
+              <p className="text-xs text-zinc-500 mt-1">Orçamentos</p>
               
               {/* Loading steps bar */}
               <div className="w-full bg-neutral-900 h-1.5 rounded-full mt-10 overflow-hidden border border-neutral-850">
@@ -6055,21 +6179,19 @@ ${itemRows}
                 </AnimatePresence>
               </div>
               
-              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.05</span>
+              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.06</span>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
       
       {/* Top Header App Bar */}
-      <div className="px-4 py-3.5 bg-neutral-950 border-b border-neutral-800 flex justify-between items-center shrink-0">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-amber-600 flex items-center justify-center shadow-lg shadow-amber-500/10">
-            <span className="text-neutral-950 font-black text-sm font-sans">O</span>
-          </div>
-          <div>
-            <h1 className="font-bold text-xs md:text-sm text-zinc-100 uppercase tracking-wider">OrçaFacil Pro</h1>
-            <p className="text-[9px] text-zinc-500 leading-none">Orçamentos e Cubagem</p>
+      <div className="px-4 py-3 bg-neutral-950 border-b border-neutral-800/70 flex justify-between items-center shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <img src={companyProfile.logo || defaultLogoMark} alt="" className="w-9 h-9 rounded-full object-contain shrink-0" />
+          <div className="min-w-0">
+            <h1 className="font-bold text-sm text-zinc-100 truncate leading-tight">{companyProfile.companyName || 'OrçaFácil Pro'}</h1>
+            <p className="text-[10px] text-zinc-500 leading-tight">Orçamentos</p>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
@@ -6095,24 +6217,11 @@ ${itemRows}
           <button 
             type="button"
             onClick={() => setShowModeModal(true)}
-            className={`px-2 md:px-2.5 py-1.5 rounded-lg border text-[11px] font-black tracking-tight flex items-center gap-1.5 select-none transition-all cursor-pointer shadow-sm ${
-              seniorMode 
-                ? 'bg-amber-500 text-neutral-950 border-amber-400 font-black hover:bg-amber-400' 
-                : 'bg-indigo-600 text-white border-indigo-500 font-black hover:bg-indigo-500'
-            }`}
-            title="Escolher Modo (Fácil ou Completo / Serraria Pro)"
+            className="h-9 px-2.5 rounded-lg border border-neutral-800 bg-neutral-950 text-zinc-300 text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+            title="Trocar entre Modo Fácil e Modo Completo"
           >
-            {seniorMode ? (
-              <>
-                <Zap className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
-                <span>Modo Fácil</span>
-              </>
-            ) : (
-              <>
-                <Factory className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
-                <span>Modo Completo</span>
-              </>
-            )}
+            {seniorMode ? <Zap className="w-3.5 h-3.5" /> : <Factory className="w-3.5 h-3.5" />}
+            {seniorMode ? 'Fácil' : 'Completo'}
           </button>
 
           <button 
@@ -6485,6 +6594,58 @@ ${itemRows}
                     </div>
 
                     <div>
+                      <label className="text-[11px] font-extrabold text-amber-500 uppercase tracking-wide block mb-1">Frase da empresa (sai no orçamento)</label>
+                      <input
+                        type="text"
+                        value={companyProfile.slogan || ''}
+                        onChange={(e) => setCompanyProfile({ ...companyProfile, slogan: e.target.value })}
+                        placeholder="Ex: Qualidade e preço justo!"
+                        className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-3 text-xs sm:text-sm text-zinc-100 font-bold outline-none focus:border-amber-500"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="text-[11px] font-extrabold text-amber-500 uppercase tracking-wide block mb-1">Logo</label>
+                      <div className="flex items-center gap-3">
+                        <img src={companyProfile.logo || defaultLogoMark} alt="" className="w-14 h-14 rounded-full object-contain bg-neutral-900 border border-neutral-800" />
+                        <label className="bg-neutral-800 text-zinc-200 text-xs font-semibold px-3 py-2.5 rounded-lg cursor-pointer">
+                          Trocar logo
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              if (!file) return;
+                              const reader = new FileReader();
+                              reader.onload = () => {
+                                const img = new Image();
+                                img.onload = () => {
+                                  // Reduz pra 256px (cabe no armazenamento do app)
+                                  const size = 256;
+                                  const scale = Math.min(size / img.width, size / img.height, 1);
+                                  const c = document.createElement('canvas');
+                                  c.width = Math.round(img.width * scale);
+                                  c.height = Math.round(img.height * scale);
+                                  c.getContext('2d')?.drawImage(img, 0, 0, c.width, c.height);
+                                  setCompanyProfile(prev => ({ ...prev, logo: c.toDataURL('image/png') }));
+                                  triggerNotification('✓ Logo atualizada!');
+                                };
+                                img.src = String(reader.result);
+                              };
+                              reader.readAsDataURL(file);
+                            }}
+                          />
+                        </label>
+                        {companyProfile.logo && (
+                          <button type="button" onClick={() => setCompanyProfile(prev => ({ ...prev, logo: '' }))} className="text-xs text-zinc-500 underline cursor-pointer">
+                            Usar a padrão
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
                       <label className="text-[11px] font-extrabold text-amber-500 uppercase tracking-wide block mb-1">Nome do Proprietário / Responsável</label>
                       <input
                         type="text"
@@ -6579,23 +6740,6 @@ ${itemRows}
                   <div className="flex items-center gap-2 border-b border-neutral-850 pb-2">
                     <Settings className="w-4 h-4 text-emerald-400 animate-[spin_6s_linear_infinite]" />
                     <span className="font-bold text-zinc-100 text-xs uppercase tracking-wide">Preferências do Sistema</span>
-                  </div>
-
-                  {/* Toggle Display Greeting */}
-                  <div className="space-y-1.5 pt-1">
-                    <div className="flex justify-between items-center">
-                      <span className="text-xs font-bold text-zinc-305">Exibir "Olá, Usuário!"</span>
-                      <button
-                        type="button"
-                        onClick={() => changeHideUserGreeting(!hideUserGreeting)}
-                        className={`w-10 h-5.5 rounded-full p-0.5 transition-colors cursor-pointer select-none ${!hideUserGreeting ? 'bg-emerald-600' : 'bg-neutral-800'}`}
-                      >
-                        <div className={`w-4.5 h-4.5 bg-white rounded-full shadow-md transition-transform ${!hideUserGreeting ? 'translate-x-4.5' : 'translate-x-0'}`} />
-                      </button>
-                    </div>
-                    <p className="text-[10px] text-zinc-500 leading-normal">
-                      Ao clicar no "X" no canto do card, ele é ocultado. Você pode reativá-lo para que volte a aparecer na tela inicial do <span className="font-semibold text-amber-500">Modo Fácil</span>.
-                    </p>
                   </div>
 
                   {/* Toggle Quick Guide */}
@@ -6767,23 +6911,6 @@ ${itemRows}
                   <ChevronRight className="w-4 h-4 text-zinc-500" />
                 </button>
 
-                {/* Display a preview panel */}
-                {!hideUserGreeting && seniorMode && (
-                  <div className="bg-neutral-950/60 p-3 rounded-lg border border-neutral-850">
-                    <span className="text-[9px] text-zinc-650 font-bold block uppercase tracking-wider mb-2">Visualização no Início:</span>
-                    <div className="bg-gradient-to-br from-amber-600 to-amber-700 text-neutral-950 p-3 rounded-xl border border-amber-300 opacity-90 scale-95 origin-left">
-                      <span className="font-extrabold text-xs block">🪵 Olá, Usuário! (Ativo)</span>
-                      <span className="text-[9px] font-medium block opacity-90 mt-1">O card de boas-vindas está configurado como visível.</span>
-                    </div>
-                  </div>
-                )}
-                {hideUserGreeting && (
-                  <div className="bg-neutral-950/60 p-4 rounded-xl border border-neutral-850/60 flex flex-col items-center justify-center text-center py-5">
-                    <span className="text-2xl mb-1 filter grayscale">🪵</span>
-                    <span className="text-xs font-bold text-zinc-400">Card de Saudação Oculto</span>
-                    <p className="text-[10px] text-zinc-500 mt-1 max-w-[220px]">Você clicou no "X" para fechar. Ligue-o acima para que volte à tela inicial.</p>
-                  </div>
-                )}
               </div>
             )}
           </div>
@@ -6845,27 +6972,15 @@ ${itemRows}
             {/* Profile Card Summary */}
             {seniorMode ? (
               <div className="flex flex-col gap-5">
-                {/* Large friendly greeting card for woodworkers */}
-                {!hideUserGreeting && (
-                  <div className="bg-gradient-to-br from-amber-600 to-amber-700 text-neutral-950 p-5 rounded-2xl shadow-xl border-2 border-amber-300 relative">
-                    <button
-                      onClick={() => changeHideUserGreeting(true)}
-                      className="absolute top-3 right-3 text-neutral-950/75 hover:text-neutral-950 hover:bg-neutral-950/10 w-7 h-7 rounded-full flex items-center justify-center font-bold text-lg transition-colors cursor-pointer select-none"
-                      title="Fechar e Ocultar Permanentemente"
-                    >
-                      ×
-                    </button>
-                    <h3 className="text-xl font-black tracking-tight flex items-center gap-2 pr-6">
-                      <span>🪵</span> Olá, {companyProfile.ownerName ? companyProfile.ownerName.split(' ')[0] : 'tudo bem'}!
-                    </h3>
-                    <p className="text-sm font-bold opacity-90 mt-2 leading-relaxed">
-                      Este é o <span className="underline decoration-2">Modo Fácil</span> do seu aplicativo. Criamos letras bem grandes e botões destacados para você calcular e faturar sem dificuldades!
-                    </p>
-                    <p className="text-xs font-black mt-3 bg-neutral-950 text-amber-400 py-1.5 px-3 rounded-lg inline-block">
-                      📢 Menos de 2 minutos para aprender!
-                    </p>
+                {/* Topo do início: marca da empresa */}
+                <div className="flex items-center gap-3 pt-1">
+                  <img src={companyProfile.logo || defaultLogoMark} alt="" className="w-14 h-14 rounded-full object-contain" />
+                  <div className="min-w-0">
+                    <span className="text-zinc-500 text-xs block">Olá{companyProfile.ownerName ? `, ${companyProfile.ownerName.split(' ')[0]}` : ''}!</span>
+                    <span className="text-xl font-bold text-white block leading-tight truncate">{companyProfile.companyName || 'Seu orçamento'}</span>
+                    {companyProfile.slogan && <span className="text-xs italic font-semibold block" style={{ color: '#f2555c' }}>{companyProfile.slogan}</span>}
                   </div>
-                )}
+                </div>
 
                 {!companyProfile.companyName && (
                   <button
@@ -6878,58 +6993,45 @@ ${itemRows}
                   </button>
                 )}
 
-                {/* Big-button shortcuts with tap descriptions */}
-                <div className="flex flex-col gap-3.5 mt-1">
-                  <span className="text-xs text-zinc-400 uppercase font-bold tracking-wider block">Selecione a ação desejada:</span>
-                  
-                  <button 
-                    onClick={startNewBudget} 
-                    className="w-full bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-neutral-950 font-black py-5 px-4 rounded-2xl flex items-center gap-3 transition-all cursor-pointer shadow-lg border-2 border-emerald-400 text-base"
+                {/* Ações rápidas */}
+                <div className="flex flex-col gap-2.5 mt-1">
+                  <button
+                    onClick={startNewBudget}
+                    className="w-full bg-amber-500 active:scale-[0.98] text-white font-bold py-4 px-4 rounded-2xl flex items-center justify-between transition-all cursor-pointer"
                   >
-                    <span className="text-2xl shrink-0">📄</span>
-                    <div className="text-left">
-                      <span className="block font-black hover:text-neutral-900">1. NOVO ORÇAMENTO RÁPIDO</span>
-                      <span className="text-xs text-emerald-950 block font-bold leading-none mt-1">Gere propostas para enviar no WhatsApp</span>
-                    </div>
+                    <span className="flex items-center gap-3">
+                      <Plus className="w-6 h-6" />
+                      <span className="text-left">
+                        <span className="block text-base leading-tight">Novo orçamento</span>
+                        <span className="block text-xs font-normal opacity-85">Escolher madeiras e enviar pro cliente</span>
+                      </span>
+                    </span>
+                    <ChevronRight className="w-5 h-5 opacity-80" />
                   </button>
 
-                  <button 
-                    onClick={() => setActiveTab('products')} 
-                    className="w-full bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-black py-5 px-4 rounded-2xl flex items-center gap-3 transition-all cursor-pointer shadow-lg border-2 border-indigo-500/50 text-base"
-                  >
-                    <span className="text-2xl shrink-0">🪵</span>
-                    <div className="text-left">
-                      <span className="block font-black text-white hover:text-indigo-100">2. CALCULAR MADEIRA (CUBAGEM)</span>
-                      <span className="text-xs text-indigo-200 block font-bold leading-none mt-1">Descubra metro cúbico e valor na hora</span>
-                    </div>
-                  </button>
-
-                  <button 
-                    onClick={() => setActiveTab('clients')} 
-                    className="w-full bg-neutral-950 hover:bg-neutral-900 active:scale-95 text-zinc-100 font-black py-4.5 px-4 rounded-xl flex items-center gap-3 transition-all cursor-pointer border-2 border-neutral-800 text-sm"
-                  >
-                    <span className="text-xl shrink-0">👥</span>
-                    <div className="text-left">
-                      <span className="block font-extrabold text-zinc-200">3. VER MEUS CLIENTES</span>
-                      <span className="text-[11px] text-zinc-400 block font-medium leading-none mt-0.5">Lista de nomes e telefones salvos</span>
-                    </div>
-                  </button>
-
-                  {/* Interactive Quick Tour Trigger */}
-                  <button 
-                    disabled={testRunning !== null}
-                    onClick={() => { setParseError(''); setShowWhatsappImporter(true); }}
-                    className="w-full bg-gradient-to-r from-emerald-500/20 to-neutral-950 py-3.5 px-4 rounded-xl border border-emerald-600/50 hover:border-emerald-500 text-zinc-300 font-bold transition-all text-xs flex items-center justify-between cursor-pointer"
-                  >
-                    <div className="flex items-center gap-2 text-left">
-                      <span className="text-lg">✨</span>
-                      <div>
-                        <span className="block font-extrabold text-emerald-400">4. COLAR PEDIDO DO CLIENTE</span>
-                        <span className="text-[10px] text-zinc-500 block font-medium">Cole a mensagem do WhatsApp e a IA monta o orçamento</span>
-                      </div>
-                    </div>
-                    <span className="text-emerald-400 font-black text-sm">► ABRIR</span>
-                  </button>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <button
+                      onClick={() => { setParseError(''); setShowWhatsappImporter(true); }}
+                      className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3 flex flex-col items-start gap-2 cursor-pointer active:scale-95 text-left"
+                    >
+                      <Sparkles className="w-5 h-5 text-emerald-400" />
+                      <span className="text-xs font-semibold text-zinc-100 leading-tight">Colar pedido do cliente</span>
+                    </button>
+                    <button
+                      onClick={() => { setActiveTab('products'); setProductsSubTab('cubagem'); setProdCalcMode('toras'); }}
+                      className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3 flex flex-col items-start gap-2 cursor-pointer active:scale-95 text-left"
+                    >
+                      <Calculator className="w-5 h-5 text-zinc-300" />
+                      <span className="text-xs font-semibold text-zinc-100 leading-tight">Cubagem de toras</span>
+                    </button>
+                    <button
+                      onClick={() => setActiveTab('clients')}
+                      className="bg-neutral-950 border border-neutral-800 rounded-2xl p-3 flex flex-col items-start gap-2 cursor-pointer active:scale-95 text-left"
+                    >
+                      <Users2 className="w-5 h-5 text-zinc-300" />
+                      <span className="text-xs font-semibold text-zinc-100 leading-tight">Clientes</span>
+                    </button>
+                  </div>
                 </div>
 
                 {/* Lista de Orçamentos Recentes (Modo Fácil) */}
@@ -11612,7 +11714,16 @@ ${itemRows}
                     <div className="space-y-3 mt-1 flex-1 flex flex-col justify-between">
                       <div className="space-y-3">
                         <div>
-                          <label className="text-[9.5px] uppercase tracking-wider text-amber-500 font-bold block mb-1">Nome do Cliente / Empresa</label>
+                          <div className="flex items-center justify-between mb-1">
+                            <label className="text-[9.5px] uppercase tracking-wider text-amber-500 font-bold block">Nome do Cliente / Empresa</label>
+                            <button
+                              type="button"
+                              onClick={() => setBNewClientName('Cliente balcão')}
+                              className="text-[10.5px] font-semibold text-zinc-300 bg-neutral-800 px-2 py-1 rounded-md cursor-pointer"
+                            >
+                              Cliente balcão
+                            </button>
+                          </div>
                           <input
                             type="text"
                             required
@@ -12894,50 +13005,115 @@ ${itemRows}
               className="absolute inset-0 bg-neutral-900 z-50 p-4 flex flex-col justify-between overflow-y-auto"
             >
               
-              <div className="flex items-center justify-between border-b border-neutral-800 pb-2">
-                <span className="font-mono text-zinc-300 font-bold text-xs">{viewingBudget.number}</span>
-                <button 
+              {/* Topo: voltar + número */}
+              <div className="flex items-center justify-between pb-2">
+                <button
                   onClick={() => { setViewingBudget(null); setPdfDownloaded(false); setWhatsAppTriggered(false); }}
-                  className="text-zinc-500 hover:text-zinc-200 text-[10px]"
+                  className="flex items-center gap-1 text-zinc-300 text-sm font-semibold cursor-pointer -ml-1 px-1 py-1"
                 >
-                  Voltar
+                  <ChevronLeft className="w-5 h-5" /> Orçamentos
                 </button>
+                <span className="font-mono text-zinc-500 text-xs">{viewingBudget.number}</span>
               </div>
 
-              {/* Status workflow transitions controls inside */}
-              <div className="mt-3.5 bg-neutral-950 p-3.5 rounded-2xl border border-neutral-800 space-y-2.5 shadow">
-                <div className="flex justify-between items-center text-[10px] text-zinc-400 uppercase font-black tracking-wider">
-                  <span>Sincronizador Kanban (Status)</span>
-                  <span className="font-mono text-zinc-500 bg-neutral-900 px-2 py-0.5 rounded border border-neutral-850 font-bold text-[8px] uppercase">Offline App</span>
+              {/* Resumo: cliente e total */}
+              {(() => {
+                const subtotalV = viewingBudget.subtotal || 0;
+                const discV = subtotalV * ((viewingBudget.discount || 0) / 100);
+                return (
+                  <div className="bg-neutral-950 rounded-2xl border border-neutral-800 p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <span className="text-[11px] text-zinc-500 block">Cliente</span>
+                        <span className="text-lg font-semibold text-zinc-100 block leading-tight truncate">{viewingBudget.clientName}</span>
+                        <span className="text-[11px] text-zinc-500 block mt-1">
+                          {viewingBudget.date.split('-').reverse().join('/')} • válido {viewingBudget.validityDays} dias
+                        </span>
+                      </div>
+                      <span className="text-[10px] font-semibold px-2 py-1 rounded-full bg-neutral-800 text-zinc-300 shrink-0">{viewingBudget.status}</span>
+                    </div>
+                    <div className="flex items-end justify-between border-t border-neutral-800 pt-3">
+                      <div className="text-[11px] text-zinc-500 leading-relaxed">
+                        {viewingBudget.items.length} {viewingBudget.items.length === 1 ? 'item' : 'itens'}
+                        {discV > 0 && <><br />Desconto: −R$ {discV.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</>}
+                        {viewingBudget.freight > 0 && <><br />Frete: R$ {viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</>}
+                      </div>
+                      <div className="text-right">
+                        <span className="text-[11px] text-zinc-500 block">Total</span>
+                        <span className="text-2xl font-bold text-white tabular-nums">R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
+              {/* Enviar: o que se faz na hora, com o cliente na frente */}
+              <div className="mt-3 space-y-2">
+                <button
+                  type="button"
+                  disabled={isGeneratingImg}
+                  onClick={() => handleSendQuoteImage('share')}
+                  className="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-neutral-950 font-bold py-3.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] transition-all"
+                >
+                  <Share2 className="w-5 h-5" />
+                  {isGeneratingImg ? 'Gerando imagem...' : 'Enviar imagem do orçamento'}
+                </button>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={handleShareWhatsApp}
+                    className="bg-neutral-950 border border-neutral-800 text-zinc-200 font-semibold py-3 rounded-xl text-xs flex flex-col items-center gap-1 cursor-pointer active:scale-95"
+                  >
+                    <MessageSquare className="w-4 h-4 text-emerald-400" /> Texto WhatsApp
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSendQuoteImage('preview')}
+                    className="bg-neutral-950 border border-neutral-800 text-zinc-200 font-semibold py-3 rounded-xl text-xs flex flex-col items-center gap-1 cursor-pointer active:scale-95"
+                  >
+                    <ImageIcon className="w-4 h-4 text-zinc-300" /> Ver imagem
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isGeneratingImg}
+                    onClick={handleSendQuotePdf}
+                    className="bg-neutral-950 border border-neutral-800 text-zinc-200 font-semibold py-3 rounded-xl text-xs flex flex-col items-center gap-1 cursor-pointer active:scale-95"
+                  >
+                    <FileDown className="w-4 h-4 text-zinc-300" /> PDF
+                  </button>
                 </div>
-                <div className="flex gap-1.5 text-[10px] sm:text-xs font-bold font-sans">
-                  {[
-                    { label: 'Rasc.', status: 'Rascunho', col: 'bg-zinc-500 text-neutral-200' },
-                    { label: 'Enviar WA', status: 'Aguardando Cliente', col: 'bg-amber-600 text-neutral-100 font-black' },
-                    { label: 'Confirmar', status: 'Confirmado', col: 'bg-blue-600 text-neutral-100 font-black' },
-                    { label: 'Vendido', status: 'Vendido', col: 'bg-emerald-600 text-neutral-950 font-black' }
-                  ].map((act, id) => (
-                    <button
-                      key={id} 
-                      onClick={() => changeBudgetStatus(viewingBudget.id, act.status as BudgetStatus)}
-                      className={`flex-1 py-3.5 rounded-xl cursor-pointer leading-tight transition-all uppercase text-[9px] tracking-tight ${
-                        viewingBudget.status === act.status ? 'ring-2 ring-emerald-400 font-extrabold shadow-md' : 'opacity-65 hover:opacity-100 font-medium'
-                      } ${act.col}`}
-                    >
-                      {act.label}
-                    </button>
-                  ))}
-                </div>
+              </div>
+
+              {/* Situação do orçamento */}
+              <div className="mt-3 grid grid-cols-4 gap-1 bg-neutral-950 p-1 rounded-xl border border-neutral-800">
+                {[
+                  { label: 'Rascunho', status: 'Rascunho' },
+                  { label: 'Enviado', status: 'Aguardando Cliente' },
+                  { label: 'Aprovado', status: 'Confirmado' },
+                  { label: 'Vendido', status: 'Vendido' }
+                ].map(act => (
+                  <button
+                    key={act.status}
+                    onClick={() => changeBudgetStatus(viewingBudget.id, act.status as BudgetStatus)}
+                    className={`py-2 rounded-lg text-[11px] font-semibold cursor-pointer transition-all ${
+                      viewingBudget.status === act.status
+                        ? act.status === 'Vendido' ? 'bg-emerald-500 text-neutral-950' : 'bg-zinc-200 text-neutral-950'
+                        : 'text-zinc-500'
+                    }`}
+                  >
+                    {act.label}
+                  </button>
+                ))}
               </div>
 
               <div className="flex-grow my-4 space-y-3.5">
-                <div className="flex justify-between items-center text-xs text-zinc-400 uppercase font-bold tracking-wider">
-                  <span>Itens Solicitados</span>
-                  <span className="bg-neutral-950 border border-neutral-850 px-2 py-0.5 rounded font-mono font-bold text-[10px]">Versão v{viewingBudget.version}</span>
+                <div className="flex justify-between items-center text-xs text-zinc-400 font-semibold">
+                  <span>Itens</span>
+                  {viewingBudget.version > 1 && <span className="text-[10px] text-zinc-500">versão {viewingBudget.version}</span>}
                 </div>
 
                 {/* Items Detail in budget */}
-                <div className="bg-neutral-950 p-3 rounded-xl border border-neutral-850 space-y-2 max-h-[140px] overflow-y-auto">
+                <div className="bg-neutral-950 p-3 rounded-xl border border-neutral-850 space-y-2.5">
                   {viewingBudget.items.map((it, idx) => {
                     let itTotalOutput = 0;
                     let itQtdOutput = '';
@@ -12987,19 +13163,18 @@ ${itemRows}
                     }
 
                     return (
-                      <div key={idx} className="flex justify-between items-center font-mono text-xs border-b border-neutral-900/40 pb-1 last:border-b-0">
-                        <span className="text-zinc-300 font-sans truncate max-w-[130px] block font-semibold">{it.productName}</span>
-                        <span className="text-zinc-400 shrink-0 font-medium">{itQtdOutput} • R$ {itTotalOutput.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                      <div key={idx} className="flex justify-between items-start gap-3 text-xs border-b border-neutral-900 pb-2 last:border-b-0">
+                        <div className="min-w-0">
+                          <span className="text-zinc-100 font-semibold block leading-snug">{it.productName}</span>
+                          <span className="text-zinc-500 block mt-0.5">{describeBudgetItem(it).qty}{describeBudgetItem(it).measures ? ` • ${describeBudgetItem(it).measures}` : ''}</span>
+                        </div>
+                        <span className="text-zinc-100 font-semibold shrink-0 tabular-nums">R$ {itTotalOutput.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
                       </div>
                     );
                   })}
-                  <div className="border-t border-neutral-900/60 pt-2.5 flex justify-between font-mono text-xs">
-                    <span className="text-zinc-500 font-sans font-bold">DESCONTO / FRETE:</span>
-                    <span className="text-zinc-300">-{viewingBudget.discount}% / R$ {viewingBudget.freight}</span>
-                  </div>
-                  <div className="flex justify-between font-mono text-sm text-emerald-400 font-black pt-1.5 border-t border-dashed border-neutral-850">
-                    <span>LÍQUIDO FINAL:</span>
-                    <span>R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                  <div className="flex justify-between text-sm text-white font-bold pt-2">
+                    <span>Total</span>
+                    <span className="tabular-nums">R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
                   </div>
                 </div>
 
@@ -13164,7 +13339,7 @@ ${itemRows}
 
                 {/* WhatsApp message customization template picker */}
                 <div className="bg-neutral-950 p-3.5 rounded-2xl border border-neutral-850 space-y-2.5">
-                  <span className="text-xs font-black text-zinc-300 block uppercase tracking-wider">Gerador de Mensagem WhatsApp</span>
+                  <span className="text-xs font-semibold text-zinc-300 block">Mensagem do WhatsApp</span>
                   
                   <div className="flex gap-2 text-xs font-mono font-bold uppercase">
                     {['simples', 'comercial', 'detalhado'].map((tp) => (
@@ -13173,12 +13348,12 @@ ${itemRows}
                         onClick={() => setSelectedMsgTemplate(tp as any)}
                         className={`flex-1 py-1.5 rounded-lg cursor-pointer capitalize text-[10px] font-extrabold tracking-wide border ${selectedMsgTemplate === tp ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-neutral-900 text-zinc-400 border-transparent'}`}
                       >
-                        {tp}
+                        {tp === 'simples' ? 'Curta' : tp === 'comercial' ? 'Com itens' : 'Detalhada'}
                       </button>
                     ))}
                   </div>
 
-                  <div className="bg-neutral-900 p-3 rounded-xl border border-neutral-850 font-mono text-xs text-emerald-400 leading-relaxed max-h-[120px] overflow-y-auto select-all shadow-inner">
+                  <div className="bg-neutral-900 p-3 rounded-xl border border-neutral-850 text-xs text-zinc-200 leading-relaxed max-h-[220px] overflow-y-auto select-all whitespace-pre-line">
                     {generatedWhatsApptext}
                   </div>
 
@@ -13796,6 +13971,113 @@ ${itemRows}
           )}
 
           {/* ========================================================================= */}
+          {/* IMAGEM DO ORÇAMENTO (PNG pro WhatsApp) — fica fora da tela, só é "fotografada" */}
+          {viewingBudget && (() => {
+            const b = viewingBudget;
+            const money = (n: number) => 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            const client = clients.find(c => c.id === b.clientId);
+            const rows = b.items.map(it => ({ it, d: describeBudgetItem(it) }));
+            const subtotalV = rows.reduce((acc, r) => acc + r.d.total, 0);
+            const discV = subtotalV * ((b.discount || 0) / 100);
+            const RED = '#e3262f';
+            const DARK = '#26262a';
+            return (
+              <div style={{ position: 'fixed', left: -10000, top: 0, pointerEvents: 'none' }} aria-hidden="true">
+                <div id="quote-share-card" style={{ width: 720, background: '#ffffff', color: DARK, fontFamily: 'Roboto, "Noto Sans", Arial, sans-serif' }}>
+                  {/* Cabeçalho da empresa */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 22, padding: '30px 36px 24px' }}>
+                    <img src={companyProfile.logo || defaultLogoMark} alt="" style={{ width: 92, height: 92, objectFit: 'contain', flexShrink: 0 }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 34, fontWeight: 800, letterSpacing: 0.5, lineHeight: 1.05, textTransform: 'uppercase', color: DARK }}>
+                        {companyProfile.companyName || 'Orçamento'}
+                      </div>
+                      {companyProfile.slogan && (
+                        <div style={{ fontSize: 18, fontStyle: 'italic', fontWeight: 700, color: RED, marginTop: 4 }}>{companyProfile.slogan}</div>
+                      )}
+                      <div style={{ fontSize: 15, color: '#555', marginTop: 8, lineHeight: 1.45 }}>
+                        {companyProfile.phone && <span style={{ fontWeight: 700, color: DARK }}>WhatsApp {companyProfile.phone}</span>}
+                        {(companyProfile.cnpj || companyProfile.cpf) && <span>{companyProfile.phone ? '  •  ' : ''}{companyProfile.cnpj ? `CNPJ ${companyProfile.cnpj}` : `CPF ${companyProfile.cpf}`}</span>}
+                        {companyProfile.address && <div>{companyProfile.address}{companyProfile.cityState ? ` – ${companyProfile.cityState}` : ''}</div>}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Faixa vermelha */}
+                  <div style={{ background: RED, color: '#fff', padding: '14px 36px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 22, fontWeight: 800, letterSpacing: 4 }}>ORÇAMENTO</span>
+                    <span style={{ fontSize: 15, fontWeight: 600 }}>Nº {b.number}  •  {b.date.split('-').reverse().join('/')}</span>
+                  </div>
+
+                  {/* Cliente */}
+                  <div style={{ padding: '22px 36px 6px', display: 'flex', justifyContent: 'space-between', gap: 20 }}>
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#888', letterSpacing: 1.5 }}>CLIENTE</div>
+                      <div style={{ fontSize: 24, fontWeight: 700, marginTop: 2 }}>{b.clientName}</div>
+                      {(client?.phone || client?.address) && (
+                        <div style={{ fontSize: 14, color: '#666', marginTop: 2 }}>
+                          {[client?.phone, client?.address].filter(Boolean).join('  •  ')}
+                        </div>
+                      )}
+                    </div>
+                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                      <div style={{ fontSize: 12, fontWeight: 700, color: '#888', letterSpacing: 1.5 }}>VALIDADE</div>
+                      <div style={{ fontSize: 18, fontWeight: 700, marginTop: 2 }}>{b.validityDays} dias</div>
+                    </div>
+                  </div>
+
+                  {/* Itens */}
+                  <div style={{ padding: '16px 36px 0' }}>
+                    <div style={{ display: 'flex', fontSize: 12, fontWeight: 700, color: '#888', letterSpacing: 1.5, padding: '0 14px 8px', borderBottom: `2px solid ${DARK}` }}>
+                      <span style={{ flex: 1 }}>MATERIAL</span>
+                      <span style={{ width: 110, textAlign: 'center' }}>QTD</span>
+                      <span style={{ width: 130, textAlign: 'right' }}>VALOR</span>
+                    </div>
+                    {rows.map(({ it, d }, i) => (
+                      <div key={i} style={{ display: 'flex', alignItems: 'center', padding: '12px 14px', background: i % 2 ? '#f6f6f7' : '#fff', borderBottom: '1px solid #ececee' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 17, fontWeight: 700, lineHeight: 1.25 }}>{it.productName.replace(/\s*\((pre[çc]o por cm|m³|m3)\)/gi, '')}</div>
+                          {d.measures && <div style={{ fontSize: 13.5, color: '#777', marginTop: 2 }}>{d.measures}</div>}
+                        </div>
+                        <span style={{ width: 110, textAlign: 'center', fontSize: 16, fontWeight: 600 }}>{d.qty}</span>
+                        <span style={{ width: 130, textAlign: 'right', fontSize: 17, fontWeight: 700 }}>{money(d.total)}</span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Totais */}
+                  <div style={{ padding: '18px 36px 0', display: 'flex', justifyContent: 'flex-end' }}>
+                    <div style={{ width: 330 }}>
+                      {(discV > 0 || b.freight > 0) && (
+                        <div style={{ fontSize: 15, color: '#555', padding: '0 14px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Subtotal</span><span>{money(subtotalV)}</span></div>
+                          {discV > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Desconto ({b.discount}%)</span><span>− {money(discV)}</span></div>}
+                          {b.freight > 0 && <div style={{ display: 'flex', justifyContent: 'space-between', padding: '3px 0' }}><span>Frete</span><span>{money(b.freight)}</span></div>}
+                        </div>
+                      )}
+                      <div style={{ background: DARK, color: '#fff', borderRadius: 12, padding: '14px 16px', marginTop: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span style={{ fontSize: 16, fontWeight: 700, letterSpacing: 2 }}>TOTAL</span>
+                        <span style={{ fontSize: 28, fontWeight: 800 }}>{money(b.total)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {b.observations && b.observations.trim() && (
+                    <div style={{ margin: '20px 36px 0', padding: '12px 16px', background: '#f6f6f7', borderLeft: `4px solid ${RED}`, borderRadius: 6, fontSize: 15, color: '#444' }}>
+                      <b style={{ color: DARK }}>Observações: </b>{b.observations}
+                    </div>
+                  )}
+
+                  {/* Rodapé */}
+                  <div style={{ marginTop: 28, background: DARK, color: '#fff', padding: '16px 36px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 14 }}>
+                    <span style={{ fontWeight: 700 }}>{companyProfile.phone ? `Pedidos: ${companyProfile.phone}` : companyProfile.companyName}</span>
+                    <span style={{ opacity: 0.75 }}>Valores válidos por {b.validityDays} dias</span>
+                  </div>
+                  <div style={{ height: 6, background: RED }} />
+                </div>
+              </div>
+            );
+          })()}
+
           {/* OFFSCREEN CLEAN COMMERCIAL QUOTATION CARDS FOR HIGH-RES EXPORT (PNG/PDF)  */}
           {/* ========================================================================= */}
           <div style={{ position: 'fixed', left: '-9999px', top: 0, opacity: 0, pointerEvents: 'none', zIndex: -100 }}>
@@ -15120,9 +15402,9 @@ ${itemRows}
                   <span className="text-emerald-400 text-xl">⚡</span>
                   <div className="text-left">
                     <div className="flex items-center gap-2">
-                      <h3 className="font-black text-xs sm:text-sm uppercase tracking-wide text-emerald-400">Decodificador Inteligente de WhatsApp & Mensagens</h3>
+                      <h3 className="font-bold text-base text-white">Colar pedido do cliente</h3>
                     </div>
-                    <p className="text-[10px] text-zinc-400 font-bold">Reconhece peças, pç, réguas, ripas, ripinhas, ripão, ripaozinho, mourões e dimensões</p>
+                    <p className="text-[11px] text-zinc-400">Cole a mensagem do WhatsApp; os itens viram orçamento</p>
                   </div>
                 </div>
                 <button
@@ -15135,11 +15417,6 @@ ${itemRows}
               </div>
 
               <div className="flex-1 overflow-y-auto py-3 space-y-3.5 pr-0.5 text-left">
-                {/* Intro Card */}
-                <div className="bg-emerald-950/25 border border-emerald-500/30 p-3.5 rounded-xl text-[10.5px] text-zinc-300 leading-relaxed font-medium">
-                  <strong className="text-emerald-400">COMO FUNCIONA:</strong> Cole a mensagem de WhatsApp ou áudio transcrito do cliente. O motor reconhece dezenas de termos no singular/plural, diminutivo/aumentativo (<span className="text-amber-400 font-bold">"peças", "pc", "pç", "pecinhas"</span>, <span className="text-cyan-400 font-bold">"réguas", "reguinhas"</span>, <span className="text-teal-400 font-bold">"ripas", "ripinhas"</span>, <span className="text-amber-400 font-bold">"ripão", "ripaozinho", "ripões"</span>, <span className="text-lime-400 font-bold">"caibrinhos"</span>, <span className="text-purple-400 font-bold">"mourãozinho", "estacas"</span>, <span className="text-indigo-400 font-bold">"porteiras"</span>) e as medidas em metros/cm.
-                </div>
-
                 {/* Configuração da IA (chave do Gemini salva só neste aparelho) */}
                 <div className={`rounded-xl p-3 border ${hasAIKey ? 'bg-amber-950/20 border-amber-500/30' : 'bg-neutral-900/70 border-neutral-800'}`}>
                   <div className="flex items-center justify-between gap-2">
@@ -15213,55 +15490,6 @@ ${itemRows}
                         )}
                       </div>
                       <p className="text-[10px] text-zinc-500">A chave fica guardada só neste celular. O texto do pedido e a lista de produtos são enviados ao Google para a IA ler.</p>
-                    </div>
-                  )}
-                </div>
-
-                {/* Variable Dictionary Accordion */}
-                <div className="bg-neutral-900/60 border border-neutral-800 rounded-xl p-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShowVariableDictionary(!showVariableDictionary)}
-                    className="w-full flex items-center justify-between text-[10px] font-black uppercase tracking-wider text-amber-400 hover:text-amber-300 transition-colors select-none cursor-pointer"
-                  >
-                    <span>📖 Dicionário de Variáveis Reconhecidas ({DICTIONARY_PECA.length + DICTIONARY_REGUA.length + DICTIONARY_RIPA.length + DICTIONARY_RIPAO.length + DICTIONARY_CAIBRO.length + DICTIONARY_MOURAO_PILAR.length + DICTIONARY_TORA.length}+ termos)</span>
-                    <span className="text-xs">{showVariableDictionary ? '▲ Fechar' : '▼ Expandir'}</span>
-                  </button>
-
-                  {showVariableDictionary && (
-                    <div className="mt-2.5 pt-2.5 border-t border-neutral-800 space-y-2 text-[9px] text-zinc-300 animate-fade-in font-sans">
-                      <div>
-                        <span className="font-extrabold text-amber-400 uppercase">🪵 Peças / PC ({DICTIONARY_PECA.length} variáveis):</span>{' '}
-                        <span className="text-zinc-400 font-mono">{DICTIONARY_PECA.slice(0, 18).join(', ')}...</span>
-                      </div>
-                      <div>
-                        <span className="font-extrabold text-cyan-400 uppercase">📏 Réguas ({DICTIONARY_REGUA.length} variáveis):</span>{' '}
-                        <span className="text-zinc-400 font-mono">{DICTIONARY_REGUA.slice(0, 14).join(', ')}...</span>
-                      </div>
-                      <div>
-                        <span className="font-extrabold text-teal-400 uppercase">🪵 Ripas & Diminutivos ({DICTIONARY_RIPA.length} variáveis):</span>{' '}
-                        <span className="text-zinc-400 font-mono">{DICTIONARY_RIPA.join(', ')}</span>
-                      </div>
-                      <div>
-                        <span className="font-extrabold text-amber-400 uppercase">🪵 Ripão, Ripões & Ripaozinho ({DICTIONARY_RIPAO.length} variáveis):</span>{' '}
-                        <span className="text-zinc-400 font-mono">{DICTIONARY_RIPAO.join(', ')}</span>
-                      </div>
-                      <div>
-                        <span className="font-extrabold text-lime-400 uppercase">🪵 Caibros ({DICTIONARY_CAIBRO.length} variáveis):</span>{' '}
-                        <span className="text-zinc-400 font-mono">{DICTIONARY_CAIBRO.join(', ')}</span>
-                      </div>
-                      <div>
-                        <span className="font-extrabold text-purple-400 uppercase">🪵 Mourões / Pilares / Estacas ({DICTIONARY_MOURAO_PILAR.length} variáveis):</span>{' '}
-                        <span className="text-zinc-400 font-mono">{DICTIONARY_MOURAO_PILAR.slice(0, 18).join(', ')}...</span>
-                      </div>
-                      <div>
-                        <span className="font-extrabold text-emerald-400 uppercase">🌲 Toras Huber ({DICTIONARY_TORA.length} variáveis):</span>{' '}
-                        <span className="text-zinc-400 font-mono">{DICTIONARY_TORA.join(', ')}</span>
-                      </div>
-                      <div>
-                        <span className="font-extrabold text-rose-400 uppercase">🚪 Porteiras & Mesas:</span>{' '}
-                        <span className="text-zinc-400 font-mono">porteira, porteirinha, porteirão, cancela, colcho, mesa rústica, mesinha, com bancos</span>
-                      </div>
                     </div>
                   )}
                 </div>
