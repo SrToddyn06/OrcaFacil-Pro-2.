@@ -181,6 +181,19 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
     }
   });
 
+  const EMPTY_INV = {
+    species: '',
+    woodType: 'Prancha' as WoodInventoryItem['woodType'],
+    drynessState: 'Verde' as WoodInventoryItem['drynessState'],
+    volumeM3: '',
+    piecesCount: '',
+    averagePricePerM3: '',
+    minAlertM3: '',
+    storageLocation: '',
+  };
+  const [showNewInvForm, setShowNewInvForm] = useState(false);
+  const [newInv, setNewInv] = useState(EMPTY_INV);
+
   const batches = controlledBatches ?? internalBatches;
   const setBatches = onUpdateBatches ?? setInternalBatches;
   const inventory = controlledInventory ?? internalInventory;
@@ -1004,6 +1017,9 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   type="button"
                   onClick={() => {
                     const roundedPrice = Math.round(suggestedPriceM3 * 100) / 100;
+                    if (onApplyMarkupPrice && !window.confirm(`Isso troca o preço de TODOS os produtos vendidos por m³ do catálogo para R$ ${roundedPrice.toFixed(2)}/m³. Continuar?`)) {
+                      return;
+                    }
                     if (onApplyMarkupPrice) {
                       onApplyMarkupPrice(roundedPrice);
                     } else {
@@ -1049,7 +1065,67 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
             </div>
           </div>
 
+          {/* Cadastrar item de estoque (antes não existia: a lista vinha com dados de exemplo e não dava pra criar) */}
+          <div className="bg-neutral-900/70 border border-neutral-800 rounded-2xl p-3 space-y-2">
+            {!showNewInvForm ? (
+              <button
+                type="button"
+                onClick={() => setShowNewInvForm(true)}
+                className="w-full bg-blue-600 hover:bg-blue-500 text-white font-black py-3 rounded-xl text-xs uppercase cursor-pointer"
+              >
+                + Cadastrar madeira no estoque
+              </button>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <input value={newInv.species} onChange={e => setNewInv({ ...newInv, species: e.target.value })} placeholder="Espécie (ex: Eucalipto)" className="col-span-2 bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-zinc-100 outline-none" />
+                <select value={newInv.woodType} onChange={e => setNewInv({ ...newInv, woodType: e.target.value as any })} className="bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-zinc-100">
+                  {['Tora Bruta', 'Prancha', 'Viga', 'Tábua', 'Caibro / Ripa', 'Pontalete'].map(t => <option key={t} value={t}>{t}</option>)}
+                </select>
+                <select value={newInv.drynessState} onChange={e => setNewInv({ ...newInv, drynessState: e.target.value as any })} className="bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-zinc-100">
+                  {['Verde', 'Seca ao Ar (AD)', 'Seca em Estufa (KD)'].map(t => <option key={t} value={t}>{t}</option>)}
+                </select>
+                <input inputMode="decimal" value={newInv.volumeM3} onChange={e => setNewInv({ ...newInv, volumeM3: e.target.value })} placeholder="Volume (m³)" className="bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-zinc-100 outline-none" />
+                <input inputMode="numeric" value={newInv.piecesCount} onChange={e => setNewInv({ ...newInv, piecesCount: e.target.value })} placeholder="Nº de peças" className="bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-zinc-100 outline-none" />
+                <input inputMode="decimal" value={newInv.averagePricePerM3} onChange={e => setNewInv({ ...newInv, averagePricePerM3: e.target.value })} placeholder="Valor R$/m³" className="bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-zinc-100 outline-none" />
+                <input inputMode="decimal" value={newInv.minAlertM3} onChange={e => setNewInv({ ...newInv, minAlertM3: e.target.value })} placeholder="Avisar abaixo de (m³)" className="bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-zinc-100 outline-none" />
+                <input value={newInv.storageLocation} onChange={e => setNewInv({ ...newInv, storageLocation: e.target.value })} placeholder="Onde fica (galpão, pátio...)" className="col-span-2 bg-neutral-950 border border-neutral-800 rounded-lg p-2.5 text-zinc-100 outline-none" />
+                <button type="button" onClick={() => setShowNewInvForm(false)} className="bg-neutral-800 text-zinc-300 font-black py-2.5 rounded-lg uppercase cursor-pointer">Cancelar</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const vol = parseFloat(String(newInv.volumeM3).replace(',', '.'));
+                    if (!newInv.species.trim() || !(vol >= 0)) {
+                      onTriggerNotification('Informe a espécie e o volume em m³.');
+                      return;
+                    }
+                    const item: WoodInventoryItem = {
+                      id: `inv-${Date.now()}`,
+                      species: newInv.species.trim(),
+                      woodType: newInv.woodType,
+                      volumeM3: vol,
+                      piecesCount: parseInt(String(newInv.piecesCount), 10) || 0,
+                      averagePricePerM3: parseFloat(String(newInv.averagePricePerM3).replace(',', '.')) || 0,
+                      storageLocation: newInv.storageLocation.trim() || '—',
+                      drynessState: newInv.drynessState,
+                      minAlertM3: parseFloat(String(newInv.minAlertM3).replace(',', '.')) || 0,
+                    };
+                    setInventory(prev => [item, ...prev]);
+                    setNewInv(EMPTY_INV);
+                    setShowNewInvForm(false);
+                    onTriggerNotification(`✅ ${item.species} (${item.woodType}) cadastrado no estoque.`);
+                  }}
+                  className="bg-blue-600 text-white font-black py-2.5 rounded-lg uppercase cursor-pointer"
+                >
+                  Salvar
+                </button>
+              </div>
+            )}
+          </div>
+
           <div className="space-y-3">
+            {inventory.length === 0 && (
+              <p className="text-xs text-zinc-500 text-center py-4">Nenhuma madeira cadastrada no estoque ainda.</p>
+            )}
             {inventory.map(item => {
               const isLow = item.volumeM3 <= item.minAlertM3;
               return (
@@ -1089,6 +1165,18 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                     </div>
 
                     <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (window.confirm(`Apagar "${item.species} - ${item.woodType}" do estoque?`)) {
+                            setInventory(prev => prev.filter(i => i.id !== item.id));
+                          }
+                        }}
+                        className="w-8 h-8 rounded-lg bg-neutral-900 border border-rose-900/50 text-rose-400 font-black flex items-center justify-center cursor-pointer"
+                        title="Apagar item do estoque"
+                      >
+                        ✕
+                      </button>
                       <button
                         type="button"
                         onClick={() => {

@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { localDateISO } from '../utils/localDate';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { motion, AnimatePresence } from 'motion/react';
@@ -45,6 +46,7 @@ import {
   calculateParsedItemValues
 } from '../utils/whatsappOrderParser';
 import { saveAndShareTextFile, savePdfDoc } from '../utils/nativeFile';
+import { writeAutoBackup, getLastAutoBackup, isAutoBackupAvailable, localStorageUsageKB, AutoBackupInfo } from '../utils/autoBackup';
 import { decodeOrderWithAI, AIKeyMissingError, getGeminiKey, setGeminiKey } from '../utils/aiOrderDecoder';
 
 // Helper to format Brazilian CPF or CNPJ
@@ -92,6 +94,10 @@ interface MainAppProps {
   isPresentationMode?: boolean;
 }
 
+// Dados de exemplo das versões antigas (não são do usuário)
+const DEMO_BATCH_IDS = INITIAL_BATCHES.map(b => b.id);
+const DEMO_INVENTORY_IDS = INITIAL_INVENTORY.map(i => i.id);
+
 export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPresentationMode = false }: MainAppProps = {}) {
   // Animated startup states for smooth Android boot experience
   const [isInitializing, setIsInitializing] = useState<boolean>(true);
@@ -101,10 +107,9 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   useEffect(() => {
     onAddLog('🚀 Inicializando OrçaFácil Pro em ambiente nativo Android (Capacitor WebView)');
     const stepsConfig = [
-      { text: 'Conectando ao banco local SQLite...', duration: 350, percent: 25 },
-      { text: 'Verificando permissões de armazenamento...', duration: 400, percent: 55 },
-      { text: 'Carregando 12 esquemas e tabelas de cubagem...', duration: 350, percent: 85 },
-      { text: 'Sincronizando orçamentos com a nuvem...', duration: 300, percent: 100 },
+      { text: 'Carregando seus dados...', duration: 200, percent: 40 },
+      { text: 'Carregando catálogo de madeiras...', duration: 200, percent: 75 },
+      { text: 'Pronto!', duration: 150, percent: 100 },
     ];
     
     let currentIdx = 0;
@@ -198,13 +203,14 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         const stored = window.localStorage.getItem('sawmill_yard_batches');
         if (stored) {
           const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed)) return parsed;
+          // Remove os lotes de EXEMPLO que vinham de fábrica (Ipê, Cumaru, Jatobá de Rondônia...)
+          if (Array.isArray(parsed)) return parsed.filter((b: any) => !DEMO_BATCH_IDS.includes(b?.id));
         }
       }
     } catch (e) {
       console.warn('Erro ao carregar lotes de pátio:', e);
     }
-    return INITIAL_BATCHES;
+    return [];
   });
 
   const [woodInventory, setWoodInventory] = useState<WoodInventoryItem[]>(() => {
@@ -213,13 +219,14 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         const stored = window.localStorage.getItem('sawmill_wood_inventory');
         if (stored) {
           const parsed = JSON.parse(stored);
-          if (Array.isArray(parsed)) return parsed;
+          // Remove o estoque de EXEMPLO que vinha de fábrica
+          if (Array.isArray(parsed)) return parsed.filter((i: any) => !DEMO_INVENTORY_IDS.includes(i?.id));
         }
       }
     } catch (e) {
       console.warn('Erro ao carregar estoque de madeira:', e);
     }
-    return INITIAL_INVENTORY;
+    return [];
   });
 
   // Connection & Synchronization State Engine
@@ -380,6 +387,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       }
     } catch (e) {
       console.warn('Erro ao salvar produtos no LocalStorage:', e);
+      setStorageFullWarning(true);
     }
   }, [products]);
 
@@ -390,9 +398,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       }
     } catch (e) {
       console.warn('Erro ao salvar clientes no LocalStorage:', e);
+      setStorageFullWarning(true);
     }
-    if (isInitialLoadRef.current) return;
-    setSyncStatus('pending');
   }, [clients]);
 
   useEffect(() => {
@@ -402,9 +409,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       }
     } catch (e) {
       console.warn('Erro ao salvar orçamentos no LocalStorage:', e);
+      setStorageFullWarning(true);
     }
-    if (isInitialLoadRef.current) return;
-    setSyncStatus('pending');
   }, [budgets]);
 
   useEffect(() => {
@@ -433,33 +439,10 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     updatePermissionsState();
   }, []);
 
+  // A "sincronização com o servidor" era só animação (não existe servidor).
+  // Agora não finge nada: o que protege os dados é o backup automático real (ver autoBackup).
   const triggerSync = () => {
-    if (!navigator.onLine) {
-      setIsOnline(false);
-      triggerNotification('Você está sem conexão de internet. Sincronização pendente!');
-      setSyncStatus('pending');
-      return;
-    }
-    
-    setIsOnline(true);
-    setSyncStatus('syncing');
-    onAddLog('Sincronizador: Carregando alterações pendentes para o banco de dados remoto.');
-
-    setTimeout(() => {
-      setSyncStatus('synced');
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-      setLastSyncTime(timeStr);
-      try {
-        if (typeof window !== 'undefined' && window.localStorage) {
-          window.localStorage.setItem('orcafacil_last_sync_time', timeStr);
-        }
-      } catch (err) {
-        console.warn(err);
-      }
-      onAddLog(`Sincronizador: Operação finalizada com absoluto sucesso às ${timeStr}.`);
-      triggerNotification('Sincronizado com o servidor com sucesso!');
-    }, 1500);
+    setSyncStatus('synced');
   };
 
   // Track physical network connectivity changes
@@ -467,14 +450,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     const handleOnline = () => {
       setIsOnline(true);
       onAddLog('Sinal de rede detectado: Aplicativo conectado.');
-      triggerNotification('Conexão estabelecida! Sincronizando dados pendentes...');
-      triggerSync();
     };
 
     const handleOffline = () => {
       setIsOnline(false);
       onAddLog('Sinal de rede perdido: Aplicativo entrou em modo offline.');
-      triggerNotification('Modo offline ativo. Todos os dados salvos localmente.');
     };
 
     window.addEventListener('online', handleOnline);
@@ -488,12 +468,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
 
   // Sync debouncer when status becomes pending
   useEffect(() => {
-    if (syncStatus === 'pending' && isOnline) {
-      const timer = setTimeout(() => {
-        triggerSync();
-      }, 3000);
-      return () => clearTimeout(timer);
-    }
+    // (sincronização falsa removida)
   }, [syncStatus, isOnline]);
 
   // Navigation inside the phone
@@ -517,20 +492,37 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     try {
       if (typeof window !== 'undefined' && window.localStorage) {
         const saved = window.localStorage.getItem('orcafacil_company_profile');
-        if (saved) return JSON.parse(saved);
+        if (saved) {
+          // Versões antigas gravavam dados de EXEMPLO (CNPJ, telefone e endereço falsos)
+          // que saíam nos orçamentos dos clientes. Limpa só esses valores de exemplo.
+          const p = JSON.parse(saved);
+          const fake: Record<string, string> = {
+            companyName: 'OrçaFacil Pro - Madeiras',
+            ownerName: 'Proprietário',
+            cnpj: '00.320.123/0001-99',
+            phone: '(11) 99999-8888',
+            email: 'contato@orcafacil.com.br',
+            address: 'Rodovia das Madeiras, Km 12 - Zona Rural',
+            cityState: 'São Paulo - SP',
+          };
+          Object.keys(fake).forEach(k => {
+            if (p[k] === fake[k]) p[k] = '';
+          });
+          return { companyName: '', ownerName: '', cnpj: '', cpf: '', phone: '', email: '', address: '', cityState: '', ...p };
+        }
       }
     } catch (e) {
       console.warn('Erro ao carregar companyProfile:', e);
     }
     return {
-      companyName: 'OrçaFacil Pro - Madeiras',
-      ownerName: 'Proprietário',
-      cnpj: '00.320.123/0001-99',
+      companyName: '',
+      ownerName: '',
+      cnpj: '',
       cpf: '',
-      phone: '(11) 99999-8888',
-      email: 'contato@orcafacil.com.br',
-      address: 'Rodovia das Madeiras, Km 12 - Zona Rural',
-      cityState: 'São Paulo - SP'
+      phone: '',
+      email: '',
+      address: '',
+      cityState: ''
     };
   });
 
@@ -877,6 +869,32 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [showImportSuccess, setShowImportSuccess] = useState(false);
 
+  // Backup automático real no celular (Documentos/OrcaFacil/backup-automatico), 4s depois de cada alteração
+  useEffect(() => {
+    if (!isAutoBackupAvailable()) return;
+    const t = setTimeout(async () => {
+      try {
+        const info = await writeAutoBackup({
+          version: '1.0.4',
+          exportedAt: new Date().toISOString(),
+          type: 'full_backup',
+          products,
+          clients,
+          budgets,
+          yardBatches,
+          woodInventory,
+          torasHistory: calcHistory,
+          pranchasHistory: blockCalcHistory,
+          companyProfile,
+        });
+        if (info) setLastAutoBackup(info);
+      } catch (e) {
+        console.warn('Backup automático falhou:', e);
+      }
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [products, clients, budgets, yardBatches, woodInventory, calcHistory, blockCalcHistory, companyProfile]);
+
   // Budget wizard states
   const [isCreatingBudget, setIsCreatingBudget] = useState(false);
   const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null);
@@ -912,6 +930,12 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   const [showAIConfig, setShowAIConfig] = useState<boolean>(false);
   const [aiKeyInput, setAiKeyInput] = useState<string>('');
   const [hasAIKey, setHasAIKey] = useState<boolean>(() => !!getGeminiKey());
+  const [aiTestStatus, setAiTestStatus] = useState<string>('');
+  // Memória do app cheia (localStorage recusou gravar): avisa em vez de perder dados calado
+  const [storageFullWarning, setStorageFullWarning] = useState<boolean>(false);
+  const [lastAutoBackup, setLastAutoBackup] = useState<AutoBackupInfo | null>(() => getLastAutoBackup());
+  // Orçamento em andamento "pausado" pra ir cubar toras (volta pra mesma cesta depois)
+  const [wizardSuspended, setWizardSuspended] = useState<boolean>(false);
 
   // Inline Basket item dimension editor states
   const [editingBasketItemIdx, setEditingBasketItemIdx] = useState<number | null>(null);
@@ -940,6 +964,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
 
   // Start new budget wizard helper
   const startNewBudget = () => {
+    setWizardSuspended(false);
     setEditingBudgetId(null);
     setIsCreatingBudget(true);
     setBWizardStep(1);
@@ -1976,7 +2001,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                   whatsapp: '31988887777',
                   address: 'Rodovia MG-010, Km 35 - Vespasiano',
                   observations: 'Cadastrado no faturamento do orçamento.',
-                  createdAt: new Date().toISOString().split('T')[0],
+                  createdAt: localDateISO(),
                   totalSpent: 0
                 };
 
@@ -1992,7 +2017,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                   clientId: targetClient.id,
                   clientName: targetClient.name,
                   status: 'Rascunho' as const,
-                  date: new Date().toISOString().split('T')[0],
+                  date: localDateISO(),
                   validityDays: 10,
                   items: finalItems,
                   discount: 10,
@@ -2178,7 +2203,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       address: newClientAddress || 'Retira na Distribuidora',
       city: newClientCity || undefined,
       observations: newClientObs,
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: localDateISO(),
       totalSpent: 0
     };
 
@@ -2363,7 +2388,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       address: 'Retira na Madeireira',
       city: quickClientCity || undefined,
       observations: '',
-      createdAt: new Date().toISOString().split('T')[0],
+      createdAt: localDateISO(),
       totalSpent: 0
     };
     setClients(prev => [cleanClient, ...prev]);
@@ -2507,11 +2532,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       // 12x12 = 144 cm² -> R$ 28,80/m (3m = R$ 86,40)
       // 12x15 = 180 cm² -> R$ 36,00/m (3m = R$ 108,00)
       // 13x16 = 208 cm² -> R$ 41,60/m (3m = R$ 124,80)
+      // Usa SEMPRE o preço cadastrado: R$/m da bitola do cadastro ÷ área dela = R$ por cm²,
+      // e aplica na bitola escolhida. Só cai no R$ 0,20/cm² se o nome não tiver bitola.
       let ratePerCm2 = 0.20;
-      if (baseArea > 0 && prod.price > 0 && Math.abs(currentArea - baseArea) < 0.5) {
+      if (baseArea > 0 && prod.price > 0) {
         ratePerCm2 = prod.price / baseArea;
-      } else {
-        ratePerCm2 = 0.20;
       }
 
       pricePerMeter = currentArea * ratePerCm2;
@@ -2549,17 +2574,22 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     };
   };
 
+  // Item da cesta: em toras (M3) a quantidade guardada é o volume em m³, não peças.
+  // Converte pra peças antes de calcular, senão o total saía volume × volume × preço.
+  const calcBasketItem = (item: { product: Product; quantity: number; width?: number; length?: number; thickness?: number; diameter?: number }) => {
+    const dims = { width: item.width, length: item.length, thickness: item.thickness, diameter: item.diameter };
+    if (item.product.unit === 'M3') {
+      const vol = parseCubicMeters(item.diameter || 0, item.length || 0);
+      const pcs = vol > 0 ? item.quantity / vol : item.quantity;
+      const calc = calculateProductItemValues(item.product, dims, pcs);
+      return vol > 0 ? calc : { ...calc, totalPrice: item.quantity * item.product.price };
+    }
+    return calculateProductItemValues(item.product, dims, item.quantity);
+  };
+
   // Budget calculations
   const calculatedSubtotal = useMemo(() => {
-    return bItems.reduce((acc, item) => {
-      const calc = calculateProductItemValues(item.product, {
-        width: item.width,
-        length: item.length,
-        thickness: item.thickness,
-        diameter: item.diameter
-      }, item.quantity);
-      return acc + calc.totalPrice;
-    }, 0);
+    return bItems.reduce((acc, item) => acc + calcBasketItem(item).totalPrice, 0);
   }, [bItems]);
 
   const calculatedTotal = useMemo(() => {
@@ -2684,7 +2714,9 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     }
 
     // Pre-select active budget / client if already in edit mode
-    if (editingBudgetId) {
+    if (wizardSuspended && !editingBudgetId) {
+      setAttachBudgetId('existing_active');
+    } else if (editingBudgetId) {
       const b = budgets.find(x => x.id === editingBudgetId);
       if (b) {
         setAttachClientId(b.clientId || '');
@@ -2853,7 +2885,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     }
 
     // 3. Attach into Target Budget
-    const isTargetingActiveBudget = attachBudgetId === 'existing_active' && editingBudgetId;
+    const isTargetingActiveBudget = attachBudgetId === 'existing_active' && (editingBudgetId || wizardSuspended);
     const existingBudgetToUpdate = (!isTargetingActiveBudget && attachBudgetId !== 'new_budget')
       ? budgets.find(b => b.id === attachBudgetId)
       : null;
@@ -2933,6 +2965,9 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       setShowAttachWoodModal(false);
       setActiveTab('budgets');
       setBWizardStep(1);
+      setWizardSuspended(false);
+      setIsCreatingBudget(true);
+      setShowBasketDrawer(true);
       triggerNotification(`✅ Cubagem adicionada à cesta do orçamento em edição!`);
       onAddLog(`Cubagem de toras injetada no orçamento ativo em edição (${newItems.length} novos itens).`);
     } else {
@@ -2946,6 +2981,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       setShowAttachWoodModal(false);
       setActiveTab('budgets');
       setBWizardStep(1);
+      setIsCreatingBudget(true);
       const clientNameDisp = targetClient ? targetClient.name : 'Cliente';
       triggerNotification(`✅ Novo orçamento criado com a cubagem para ${clientNameDisp}!`);
       onAddLog(`Novo orçamento gerado a partir da cubagem para ${clientNameDisp} (${newItems.length} itens).`);
@@ -4242,10 +4278,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         }
 
         return [...prev, {
-          product: {
-            ...prod,
-            price: itemCalc.pricePerMeter || prod.price
-          },
+          product: prod,
           quantity: quantityVal,
           diameter: prod.unit === 'M3' ? dims.diameter : undefined,
           width: dims.width,
@@ -4305,10 +4338,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
           if (change > 0) {
             triggerNotification(`Adicionado ao orçamento: ${prod.name}`);
             return [...prev, {
-              product: {
-                ...prod,
-                price: itemCalc.pricePerMeter || prod.price
-              },
+              product: prod,
               quantity: singleVol * change,
               diameter: dims.diameter,
               length: dims.length
@@ -4331,10 +4361,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
           if (change > 0) {
             triggerNotification(`Adicionado ao orçamento: ${prod.name}`);
             return [...prev, {
-              product: {
-                ...prod,
-                price: itemCalc.pricePerMeter || prod.price
-              },
+              product: prod,
               quantity: change,
               width: dims.width,
               length: dims.length,
@@ -4374,10 +4401,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         } else {
           if (inputQty > 0) {
             return [...prev, {
-              product: {
-                ...prod,
-                price: itemCalc.pricePerMeter || prod.price
-              },
+              product: prod,
               quantity: singleVol * inputQty,
               diameter: dims.diameter,
               length: dims.length
@@ -4395,10 +4419,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         } else {
           if (inputQty > 0) {
             return [...prev, {
-              product: {
-                ...prod,
-                price: itemCalc.pricePerMeter || prod.price
-              },
+              product: prod,
               quantity: inputQty,
               width: dims.width,
               length: dims.length,
@@ -4424,21 +4445,32 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         triggerNotification('Por favor, informe o nome do cliente!');
         return;
       }
+      // Se já existe cliente com o mesmo nome ou telefone, usa ele (não duplica o cadastro)
+      const nameKey = bNewClientName.trim().toLowerCase();
+      const phoneDigits = bNewClientPhone.replace(/\D/g, '');
+      const existingSame = clients.find(c =>
+        c.name.trim().toLowerCase() === nameKey ||
+        (phoneDigits.length >= 10 && (c.phone || '').replace(/\D/g, '') === phoneDigits)
+      );
+      if (existingSame) {
+        targetClient = existingSame;
+      } else {
       // Create new customer dynamically
       targetClient = {
         id: 'c_' + Date.now(),
-        name: bNewClientName,
-        phone: bNewClientPhone || '(00) 00000-0000',
-        whatsapp: bNewClientPhone ? bNewClientPhone.replace(/\D/g, '') : '',
-        address: bNewClientAddress || 'Retira na Distribuidora',
+        name: bNewClientName.trim(),
+        phone: bNewClientPhone || '',
+        whatsapp: phoneDigits,
+        address: bNewClientAddress || '',
         observations: 'Cadastrado no faturamento do orçamento.',
-        createdAt: new Date().toISOString().split('T')[0],
+        createdAt: localDateISO(),
         totalSpent: 0
       };
       
       // Update clients state with new client
       setClients(prev => [targetClient!, ...prev]);
       onAddLog(`Cliente "${targetClient.name}" cadastrado preventivamente no banco local.`);
+      }
     } else {
       if (!bSelectedClient) {
         triggerNotification('Selecione um cliente existente!');
@@ -4447,13 +4479,16 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       targetClient = bSelectedClient;
     }
 
-    const nextNum = budgets.length + 1;
     const finalItems: BudgetItem[] = bItems.map(item => {
-      const calc = calculateProductItemValues(item.product, item, item.quantity);
+      const calc = calcBasketItem(item);
+      // Convenção do orçamento salvo: tábua/prancha guardam R$ por cm de largura;
+      // toras e blocos guardam R$/m³; o resto guarda R$ por metro.
+      const u = item.product.unit;
+      const keepsCatalogPrice = u === 'TABUA' || u === 'PRANCHA' || u === 'M3' || u === 'M3_BLOCO';
       return {
         productId: item.product.id,
         productName: item.product.name,
-        price: calc.pricePerMeter || item.product.price,
+        price: keepsCatalogPrice ? item.product.price : (calc.pricePerMeter || item.product.price),
         quantity: item.quantity,
         unit: item.product.unit,
         diameter: item.diameter,
@@ -4529,11 +4564,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
 
     const cleanBudget: Budget = {
       id: 'b_' + Date.now(),
-      number: `ORC-2026-00${nextNum}`,
+      number: nextBudgetNumber(),
       clientId: targetClient.id,
       clientName: targetClient.name,
       status: 'Rascunho',
-      date: new Date().toISOString().split('T')[0],
+      date: localDateISO(),
       validityDays: typeof bValidity === 'number' ? bValidity : (parseInt(String(bValidity), 10) || 10),
       items: finalItems,
       discount: typeof bDiscount === 'number' ? bDiscount : (parseFloat(String(bDiscount)) || 0),
@@ -4570,6 +4605,17 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     onAddLog(`Orçamento de venda offline gerado. Arquivo local persistido em SQLITE.`);
   };
 
+  // Próximo número de orçamento: ORC-ANO-001, 002... (sem repetir mesmo depois de apagar)
+  const nextBudgetNumber = (): string => {
+    const year = new Date().getFullYear();
+    let max = 0;
+    budgets.forEach(b => {
+      const m = /^ORC-(\d{4})-(\d+)/.exec(b.number || '');
+      if (m && parseInt(m[1], 10) === year) max = Math.max(max, parseInt(m[2], 10) || 0);
+    });
+    return `ORC-${year}-${String(max + 1).padStart(3, '0')}`;
+  };
+
   // Duplicate layout/versioning action
   const duplicateAndVersionBudget = (original: Budget) => {
     const nextNum = budgets.length + 1;
@@ -4580,7 +4626,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       version: original.version + 1,
       parentVersionId: original.id,
       status: 'Rascunho',
-      date: new Date().toISOString().split('T')[0],
+      date: localDateISO(),
       updateHistory: [
         ...original.updateHistory,
         { timestamp: new Date().toLocaleString(), action: `Duplicação (v${original.version + 1})`, description: `Clonado a partir da versão ${original.version} para renegociação.` }
@@ -4611,7 +4657,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
 
   const applyStockAdjustmentForBudget = (budget: Budget, direction: 'deduct' | 'restore'): boolean => {
     const volM3 = computeBudgetVolumeM3(budget.items);
-    if (volM3 <= 0) return false;
+    if (volM3 <= 0 || woodInventory.length === 0) return false;
     const itemNames = budget.items.map(i => i.productName.toLowerCase()).join(' ');
 
     setWoodInventory(prev => {
@@ -4716,6 +4762,13 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   };
 
   // Real WhatsApp sharing redirector to client's phone number
+  // Número pro link do WhatsApp: só dígitos, com 55 na frente quando faltar
+  const waNumber = (raw?: string): string => {
+    let d = (raw || '').replace(/\D/g, '');
+    if (d.length >= 10 && d.length <= 11) d = '55' + d;
+    return d;
+  };
+
   const handleShareWhatsApp = () => {
     if (!viewingBudget) return;
     const client = clients.find(c => c.id === viewingBudget.clientId);
@@ -5537,13 +5590,17 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   <div class="container">
     <div class="header">
       <div>
-        <div class="company-title">OrçaFacil Pro</div>
-        <div class="company-subtitle">Comércio de Madeiras Especiais & Ferragens<br>CNPJ: 00.320.123/0001-99<br>Contato: (31) 3324-4455</div>
+        <div class="company-title">${companyProfile.companyName || 'Orçamento de Madeiras'}</div>
+        <div class="company-subtitle">${[
+          companyProfile.cnpj ? `CNPJ: ${companyProfile.cnpj}` : companyProfile.cpf ? `CPF: ${companyProfile.cpf}` : '',
+          companyProfile.phone ? `Contato: ${companyProfile.phone}` : '',
+          companyProfile.address ? `${companyProfile.address}${companyProfile.cityState ? ' - ' + companyProfile.cityState : ''}` : ''
+        ].filter(Boolean).join('<br>')}</div>
       </div>
       <div class="doc-info">
         <div class="doc-number">Orçamento ${viewingBudget.number}</div>
         <div class="doc-date">Emissão: ${viewingBudget.date.split('-').reverse().join('/')}</div>
-        <div class="doc-date" style="color:#b45309;font-weight:bold;">Vendedor: Comercial</div>
+        ${companyProfile.ownerName ? `<div class="doc-date" style="color:#b45309;font-weight:bold;">Vendedor: ${companyProfile.ownerName}</div>` : ''}
       </div>
     </div>
 
@@ -5780,17 +5837,19 @@ Aguardamos seu retorno.`;
     }
 
     // Detalhado
-    return `*ORÇAFÁCIL PRO*
-*Comércio de Madeiras Especiais & Ferragens*
-CNPJ: 00.320.123/0001-99 | Contato: (31) 3324-4455
+    const headerLine2 = [
+      companyProfile.cnpj ? `CNPJ: ${companyProfile.cnpj}` : companyProfile.cpf ? `CPF: ${companyProfile.cpf}` : '',
+      companyProfile.phone ? `Contato: ${companyProfile.phone}` : ''
+    ].filter(Boolean).join(' | ');
+    return `*${(companyProfile.companyName || 'ORÇAMENTO DE MADEIRAS').toUpperCase()}*
+${headerLine2}
 
 ================================
 📜 *ORÇAMENTO Nº ${viewingBudget.number}*
 ================================
 📅 *Data de Emissão:* ${dateFormatted}
 ⏳ *Prazo de Validade:* ${viewingBudget.validityDays} dias úteis
-👤 *Vendedor:* Comercial
---------------------------------
+${companyProfile.ownerName ? `👤 *Vendedor:* ${companyProfile.ownerName}\n` : ''}--------------------------------
 *DADOS DO CLIENTE:*
 • Nome: *${viewingBudget.clientName}*
 • Endereço: _${clientAddress}_
@@ -6023,15 +6082,15 @@ ${itemRows}
                     exit={{ opacity: 0, y: -5 }}
                     className="text-[10px] text-amber-500 font-mono font-bold uppercase tracking-wider"
                   >
-                    {initStep === 0 && 'Conectando ao banco local SQLite...'}
+                    {initStep === 0 && 'Carregando seus dados...'}
                     {initStep === 1 && 'Verificando permissões do Android...'}
                     {initStep === 2 && 'Carregando esquemas e tabelas de cubagem...'}
-                    {initStep === 3 && 'Sincronizando orçamentos com a nuvem...'}
+                    {initStep === 3 && 'Pronto!'}
                   </motion.p>
                 </AnimatePresence>
               </div>
               
-              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão Nativa v1.02 (Capacitor Android)</span>
+              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.04</span>
             </div>
           </motion.div>
         )}
@@ -6049,38 +6108,23 @@ ${itemRows}
           </div>
         </div>
         <div className="flex items-center gap-1.5">
-          {/* Sincronização offline/online badge */}
+          {/* Seus dados / backup automático (substitui o falso "sincronizado na nuvem") */}
           <button 
             onClick={() => setShowSyncInfoModal(true)}
             className={`p-2 rounded-lg border flex items-center justify-center transition-all cursor-pointer relative ${
-              syncStatus === 'syncing' 
-                ? 'bg-amber-950/45 text-amber-400 border-amber-900/50' 
-                : syncStatus === 'pending'
-                  ? 'bg-rose-950/35 text-rose-450 border-rose-900/40 animate-pulse'
-                  : 'bg-emerald-950/35 text-emerald-450 border-emerald-900/40'
+              storageFullWarning
+                ? 'bg-rose-950/35 border-rose-900/40 animate-pulse'
+                : lastAutoBackup
+                  ? 'bg-emerald-950/35 border-emerald-900/40'
+                  : 'bg-neutral-950 border-neutral-800'
             }`}
-            title={
-              syncStatus === 'syncing' ? 'Sincronizando orçamentos com a nuvem...' :
-              syncStatus === 'pending' ? 'Há orçamentos salvos apenas localmente' : 'Orçamentos 100% seguros na nuvem'
-            }
+            title="Seus dados e backup"
           >
-            {syncStatus === 'syncing' ? (
-              <RefreshCw className="w-4 h-4 animate-spin text-amber-400" />
-            ) : syncStatus === 'pending' ? (
+            {storageFullWarning ? (
               <CloudOff className="w-4 h-4 text-rose-400" />
             ) : (
-              <Cloud className="w-4 h-4 text-emerald-400" />
+              <Database className={`w-4 h-4 ${lastAutoBackup ? 'text-emerald-400' : 'text-zinc-400'}`} />
             )}
-            <span className="absolute -top-0.5 -right-0.5 flex h-2 w-2">
-              <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
-                syncStatus === 'syncing' ? 'bg-amber-400' :
-                syncStatus === 'pending' ? 'bg-rose-400' : 'bg-emerald-400'
-              }`}></span>
-              <span className={`relative inline-flex rounded-full h-2 w-2 ${
-                syncStatus === 'syncing' ? 'bg-amber-500' :
-                syncStatus === 'pending' ? 'bg-rose-500' : 'bg-emerald-500'
-              }`}></span>
-            </span>
           </button>
 
           <button 
@@ -6106,24 +6150,10 @@ ${itemRows}
             )}
           </button>
 
-          {/* Botão de Backup e Restauração */}
-          <button 
-            type="button"
-            onClick={() => {
-              setBackupInitialTab('export');
-              setBackupInitialScope('full_backup');
-              setShowBackupModal(true);
-            }}
-            className="px-2 md:px-2.5 py-1.5 rounded-lg border text-[11px] font-black tracking-tight flex items-center gap-1.5 select-none transition-all cursor-pointer shadow-sm bg-neutral-900 border-neutral-700 text-amber-400 hover:bg-neutral-800 hover:border-amber-500"
-            title="Backup e Restauração de Itens Salvos e Dados"
-          >
-            <Database className="w-3.5 h-3.5 shrink-0 stroke-[2.5]" />
-            <span className="hidden sm:inline">Backup</span>
-          </button>
           <button 
             onClick={() => { setShowAdmin(!showAdmin); setIsCreatingBudget(false); setViewingBudget(null); setSelectedClient(null); }}
             className={`p-2 rounded-lg border transition-all cursor-pointer ${showAdmin ? 'bg-amber-600 text-neutral-950 border-amber-500' : 'bg-neutral-950 text-zinc-400 border-neutral-800 hover:bg-neutral-850'}`}
-            title="Ajustes e Banco SQLite"
+            title="Ajustes"
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -6135,10 +6165,20 @@ ${itemRows}
         <div className="absolute top-16 left-3 right-3 bg-neutral-950/95 border-l-4 border-emerald-500 rounded-lg p-3 z-[99] shadow-2xl flex items-start gap-2 text-xs text-zinc-200 backdrop-blur-sm">
           <CheckSquare className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
           <div className="flex-1">
-            <span className="font-bold block text-emerald-300 text-[10px]">INFORMAÇÃO DO BANCO</span>
+            <span className="font-bold block text-emerald-300 text-[10px]">AVISO</span>
             {appNotification}
           </div>
         </div>
+      )}
+
+      {storageFullWarning && (
+        <button
+          type="button"
+          onClick={() => setShowSyncInfoModal(true)}
+          className="mx-3 mt-2 bg-rose-950/60 border border-rose-800 text-rose-200 text-[11px] font-bold rounded-lg px-3 py-2 text-left cursor-pointer"
+        >
+          ⚠️ Memória do app cheia — a última alteração pode não ter sido salva. Toque aqui.
+        </button>
       )}
 
       {/* Advanced Technical Settings panel */}
@@ -6668,118 +6708,99 @@ ${itemRows}
                   )}
                 </div>
 
-                {/* DEVICE PERMISSIONS & APK FREEDOM CONTROL PORTAL */}
-                <div className="bg-neutral-950 p-4 rounded-xl border border-neutral-850 space-y-4">
+                {/* INTELIGÊNCIA ARTIFICIAL (chave do Gemini) */}
+                <div className="bg-neutral-950 p-4 rounded-xl border border-amber-500/30 space-y-3">
                   <div className="flex items-center gap-2 border-b border-neutral-850 pb-2">
-                    <Smartphone className="w-4 h-4 text-amber-500" />
-                    <span className="font-bold text-zinc-100 text-xs uppercase tracking-wide">Permissões de Dispositivo & APK</span>
-                  </div>
-
-                  <p className="text-[10px] text-zinc-400 leading-normal">
-                    Seu aplicativo roda integrado ao aparelho. Conceda as permissões necessárias abaixo para habilitar funcionalidades nativas offline, GPS de cubagem rural, relatórios em disco e fotos.
-                  </p>
-
-                  <div className="space-y-3 pt-1">
-                    {/* Camera Permission Toggle */}
-                    <div className="flex items-center justify-between bg-neutral-900/60 p-2.5 rounded-lg border border-neutral-850">
-                      <div className="text-left max-w-[160px]">
-                        <span className="text-[11px] font-bold text-zinc-250 block">📷 Câmera do Aparelho</span>
-                        <span className="text-[9px] text-zinc-500 block">Captura de imagens de madeiras e notas fiscais.</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded uppercase font-mono ${permissions.camera === 'granted' ? 'bg-emerald-900/40 text-emerald-400' : permissions.camera === 'denied' ? 'bg-red-950/40 text-red-400' : 'bg-neutral-800 text-zinc-500'}`}>
-                          {permissions.camera === 'granted' ? 'Ativo' : permissions.camera === 'denied' ? 'Bloqueado' : 'Aguardando'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={requestCameraPermission}
-                          className="bg-amber-600 hover:bg-amber-500 active:scale-95 text-neutral-950 font-black text-[9px] px-2.5 py-1 rounded transition-all"
-                        >
-                          Liberar
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Geolocation Permission Toggle */}
-                    <div className="flex items-center justify-between bg-neutral-900/60 p-2.5 rounded-lg border border-neutral-850">
-                      <div className="text-left max-w-[160px]">
-                        <span className="text-[11px] font-bold text-zinc-250 block">🛰️ GPS / Geolocalização</span>
-                        <span className="text-[9px] text-zinc-500 block">Adiciona coordenadas de locais de extração rural nos orçamentos.</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded uppercase font-mono ${permissions.location === 'granted' ? 'bg-emerald-900/40 text-emerald-400' : permissions.location === 'denied' ? 'bg-red-950/40 text-red-400' : 'bg-neutral-800 text-zinc-500'}`}>
-                          {permissions.location === 'granted' ? 'Ativo' : permissions.location === 'denied' ? 'Bloqueado' : 'Aguardando'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={requestLocationPermission}
-                          className="bg-amber-600 hover:bg-amber-500 active:scale-95 text-neutral-950 font-black text-[9px] px-2.5 py-1 rounded transition-all"
-                        >
-                          Liberar
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Notifications Permission Toggle */}
-                    <div className="flex items-center justify-between bg-neutral-900/60 p-2.5 rounded-lg border border-neutral-850">
-                      <div className="text-left max-w-[160px]">
-                        <span className="text-[11px] font-bold text-zinc-250 block">🔔 Alertas e Notificações</span>
-                        <span className="text-[9px] text-zinc-500 block">Lembretes nativos de cobrança e agendamento de frete FOB.</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded uppercase font-mono ${permissions.notifications === 'granted' ? 'bg-emerald-900/40 text-emerald-400' : permissions.notifications === 'denied' ? 'bg-red-950/40 text-red-400' : 'bg-neutral-800 text-zinc-500'}`}>
-                          {permissions.notifications === 'granted' ? 'Ativo' : permissions.notifications === 'denied' ? 'Bloqueado' : 'Aguardando'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={requestNotificationsPermission}
-                          className="bg-amber-600 hover:bg-amber-500 active:scale-95 text-neutral-950 font-black text-[9px] px-2.5 py-1 rounded transition-all"
-                        >
-                          Liberar
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Offline Storage Files / DB Integrity Toggle */}
-                    <div className="flex items-center justify-between bg-neutral-900/60 p-2.5 rounded-lg border border-neutral-850">
-                      <div className="text-left max-w-[160px]">
-                        <span className="text-[11px] font-bold text-zinc-250 block">💾 Arquivos & Banco Local</span>
-                        <span className="text-[9px] text-zinc-500 block">Escrever orçamentos sem internet direto no disco offline.</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[8px] font-bold px-1.5 py-0.5 rounded uppercase font-mono ${permissions.files === 'granted' ? 'bg-emerald-900/40 text-emerald-400' : 'bg-neutral-800 text-zinc-500'}`}>
-                          {permissions.files === 'granted' ? 'Ativo' : 'Aguardando'}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={requestFilesPermission}
-                          className="bg-amber-600 hover:bg-amber-500 active:scale-95 text-neutral-950 font-black text-[9px] px-2.5 py-1 rounded transition-all"
-                        >
-                          Testar
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Android Studio XML Configuration Guide specifically for Compile APK */}
-                  <div className="bg-neutral-900/80 p-3 rounded-xl border border-neutral-800 text-[9.5px] leading-relaxed space-y-2">
-                    <span className="font-extrabold text-amber-400 uppercase tracking-wider block flex items-center gap-1">
-                      <span>🛠️</span> Guia de Compilação APK (Android Studio)
+                    <Sparkles className="w-4 h-4 text-amber-400" />
+                    <span className="font-bold text-zinc-100 text-xs uppercase tracking-wide">Inteligência Artificial</span>
+                    <span className={`ml-auto text-[10px] font-black px-2 py-0.5 rounded ${hasAIKey ? 'bg-emerald-900/50 text-emerald-300' : 'bg-neutral-800 text-zinc-400'}`}>
+                      {hasAIKey ? 'ATIVA' : 'DESLIGADA'}
                     </span>
-                    <p className="text-zinc-400">
-                      Na compilação para celular, certifique-se de declarar estas permissões no seu arquivo <strong className="text-zinc-200">AndroidManifest.xml</strong> para liberação total de chamadas de hardware:
-                    </p>
-                    <pre className="p-2 bg-neutral-950 text-emerald-400 font-mono text-[8px] rounded border border-neutral-850 overflow-x-auto select-all leading-normal whitespace-pre">
-{`<!-- Registre na raiz do seu AndroidManifest.xml -->
-<uses-permission android:name="android.permission.INTERNET" />
-<uses-permission android:name="android.permission.CAMERA" />
-<uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-<uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />`}
-                    </pre>
                   </div>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    A IA lê a mensagem bagunçada do cliente (WhatsApp, áudio transcrito) e monta os itens do orçamento com os produtos do seu catálogo. Usa o Gemini do Google, que tem uso grátis.
+                  </p>
+                  <ol className="list-decimal pl-4 space-y-1 text-[11px] text-zinc-300">
+                    <li>Abra <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="text-amber-400 underline font-bold">aistudio.google.com/apikey</a> e entre com sua conta Google.</li>
+                    <li>Toque em <strong>Criar chave de API</strong> e copie.</li>
+                    <li>Cole aqui embaixo e toque em <strong>Salvar</strong>.</li>
+                  </ol>
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={aiKeyInput}
+                    onChange={(e) => setAiKeyInput(e.target.value)}
+                    placeholder={hasAIKey ? 'Chave salva (cole outra pra trocar)' : 'Cole a chave aqui'}
+                    className="w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-3 text-xs text-zinc-100 font-mono outline-none focus:border-amber-500"
+                  />
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      disabled={!aiKeyInput.trim()}
+                      onClick={() => {
+                        setGeminiKey(aiKeyInput);
+                        setAiKeyInput('');
+                        setHasAIKey(true);
+                        setAiTestStatus('');
+                        triggerNotification('✓ Chave da IA salva neste celular.');
+                      }}
+                      className="bg-amber-500 disabled:bg-neutral-800 disabled:text-zinc-500 text-neutral-950 font-black py-2.5 rounded-lg text-[11px] uppercase cursor-pointer"
+                    >
+                      Salvar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!hasAIKey || aiTestStatus === 'testando'}
+                      onClick={async () => {
+                        setAiTestStatus('testando');
+                        try {
+                          const r = await decodeOrderWithAI('preciso de 10 peças 11x6 de 3 metros', products);
+                          setAiTestStatus(r.items.length > 0 ? `ok:${r.items.length}` : 'erro:A IA respondeu, mas não achou itens.');
+                        } catch (err) {
+                          setAiTestStatus('erro:' + (err instanceof Error ? err.message : 'falhou'));
+                        }
+                      }}
+                      className="bg-neutral-800 disabled:opacity-40 text-zinc-100 font-black py-2.5 rounded-lg text-[11px] uppercase cursor-pointer"
+                    >
+                      {aiTestStatus === 'testando' ? 'Testando...' : 'Testar'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!hasAIKey}
+                      onClick={() => {
+                        setGeminiKey('');
+                        setHasAIKey(false);
+                        setAiTestStatus('');
+                        triggerNotification('Chave da IA removida.');
+                      }}
+                      className="bg-neutral-900 disabled:opacity-40 border border-rose-900/50 text-rose-400 font-black py-2.5 rounded-lg text-[11px] uppercase cursor-pointer"
+                    >
+                      Remover
+                    </button>
+                  </div>
+                  {aiTestStatus.startsWith('ok:') && (
+                    <p className="text-[11px] text-emerald-300 font-bold">✓ IA funcionando! Ela leu "10 peças 11x6 de 3 metros" e achou {aiTestStatus.slice(3)} item(ns).</p>
+                  )}
+                  {aiTestStatus.startsWith('erro:') && (
+                    <p className="text-[11px] text-rose-300 font-bold">✕ {aiTestStatus.slice(5)}</p>
+                  )}
+                  <p className="text-[10px] text-zinc-500">A chave fica só neste celular. O texto do pedido e a lista de produtos vão pro Google pra IA ler. Precisa de internet.</p>
                 </div>
+
+                {/* SEUS DADOS */}
+                <button
+                  type="button"
+                  onClick={() => setShowSyncInfoModal(true)}
+                  className="w-full bg-neutral-950 p-4 rounded-xl border border-neutral-850 text-left cursor-pointer flex items-center justify-between gap-3"
+                >
+                  <div>
+                    <span className="font-bold text-zinc-100 text-xs uppercase tracking-wide flex items-center gap-2"><Database className="w-4 h-4 text-emerald-400" /> Seus dados e backup</span>
+                    <span className="text-[11px] text-zinc-400 block mt-1">
+                      {lastAutoBackup ? `Backup automático: ${new Date(lastAutoBackup.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}` : 'Ver onde ficam os dados, espaço usado e backup'}
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-zinc-500" />
+                </button>
 
                 {/* Display a preview panel */}
                 {!hideUserGreeting && seniorMode && (
@@ -6870,7 +6891,7 @@ ${itemRows}
                       ×
                     </button>
                     <h3 className="text-xl font-black tracking-tight flex items-center gap-2 pr-6">
-                      <span>🪵</span> Olá, Usuário!
+                      <span>🪵</span> Olá, {companyProfile.ownerName ? companyProfile.ownerName.split(' ')[0] : 'tudo bem'}!
                     </h3>
                     <p className="text-sm font-bold opacity-90 mt-2 leading-relaxed">
                       Este é o <span className="underline decoration-2">Modo Fácil</span> do seu aplicativo. Criamos letras bem grandes e botões destacados para você calcular e faturar sem dificuldades!
@@ -6879,6 +6900,17 @@ ${itemRows}
                       📢 Menos de 2 minutos para aprender!
                     </p>
                   </div>
+                )}
+
+                {!companyProfile.companyName && (
+                  <button
+                    type="button"
+                    onClick={() => { setShowAdmin(true); setAdminTab('settings'); }}
+                    className="w-full bg-amber-950/40 border border-amber-600/50 rounded-xl p-3 text-left cursor-pointer"
+                  >
+                    <span className="text-xs font-black text-amber-400 block">⚠️ Preencha os dados da sua empresa</span>
+                    <span className="text-[11px] text-zinc-300 block mt-0.5">Nome, CNPJ/CPF e telefone saem no topo dos orçamentos que o cliente recebe. Toque aqui.</span>
+                  </button>
                 )}
 
                 {/* Big-button shortcuts with tap descriptions */}
@@ -6921,17 +6953,17 @@ ${itemRows}
                   {/* Interactive Quick Tour Trigger */}
                   <button 
                     disabled={testRunning !== null}
-                    onClick={runSeniorUserTest} 
-                    className="w-full bg-gradient-to-r from-amber-500/20 to-neutral-950 py-3.5 px-4 rounded-xl border border-dashed border-amber-600/50 hover:border-amber-500 text-zinc-300 font-bold transition-all text-xs flex items-center justify-between cursor-pointer"
+                    onClick={() => { setParseError(''); setShowWhatsappImporter(true); }}
+                    className="w-full bg-gradient-to-r from-emerald-500/20 to-neutral-950 py-3.5 px-4 rounded-xl border border-emerald-600/50 hover:border-emerald-500 text-zinc-300 font-bold transition-all text-xs flex items-center justify-between cursor-pointer"
                   >
                     <div className="flex items-center gap-2 text-left">
                       <span className="text-lg">✨</span>
                       <div>
-                        <span className="block font-extrabold text-amber-400">Dúvida? Toque aqui para simular o uso!</span>
-                        <span className="text-[10px] text-zinc-500 block font-medium">O celular simula um robô criando um orçamento de exemplo</span>
+                        <span className="block font-extrabold text-emerald-400">4. COLAR PEDIDO DO CLIENTE</span>
+                        <span className="text-[10px] text-zinc-500 block font-medium">Cole a mensagem do WhatsApp e a IA monta o orçamento</span>
                       </div>
                     </div>
-                    <span className="text-amber-500 font-black text-sm">► VER</span>
+                    <span className="text-emerald-400 font-black text-sm">► ABRIR</span>
                   </button>
                 </div>
 
@@ -7388,7 +7420,7 @@ ${itemRows}
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  window.open(`https://wa.me/55${c.whatsapp}?text=${encodeURIComponent(`Olá ${c.name}, tudo bem? Entramos em contato a respeito da sua cotação de madeiras.`)}`, '_blank');
+                                  window.open(`https://wa.me/${waNumber(c.whatsapp || c.phone)}?text=${encodeURIComponent(`Olá ${c.name}, tudo bem? Entramos em contato a respeito da sua cotação de madeiras.`)}`, '_blank');
                                 }}
                                 className="bg-emerald-950/40 hover:bg-emerald-900/60 border border-emerald-800/40 text-emerald-400 px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
                                 title="Abrir WhatsApp"
@@ -7874,7 +7906,7 @@ ${itemRows}
                         {selectedClient.whatsapp && (
                           <button
                             type="button"
-                            onClick={() => window.open(`https://wa.me/55${selectedClient.whatsapp}?text=${encodeURIComponent(`Olá ${selectedClient.name}, estamos à disposição!`)}`, '_blank')}
+                            onClick={() => window.open(`https://wa.me/${waNumber(selectedClient.whatsapp || selectedClient.phone)}?text=${encodeURIComponent(`Olá ${selectedClient.name}, estamos à disposição!`)}`, '_blank')}
                             className="bg-emerald-950/60 hover:bg-emerald-900/80 border border-emerald-800/60 text-emerald-400 px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer transition-colors"
                           >
                             <MessageCircle className="w-3.5 h-3.5" /> Abrir WhatsApp
@@ -8096,7 +8128,7 @@ ${itemRows}
               {productsSubTab === 'cubagem' && (
                 <div className="space-y-3.5 animate-fade-in">
                   {/* Active Linked Budget Banner if editing */}
-                  {editingBudgetId && (
+                  {(editingBudgetId || wizardSuspended) && (
                     <div className="bg-gradient-to-r from-amber-950/70 via-neutral-900 to-neutral-950 border-2 border-amber-500/80 p-3.5 rounded-2xl shadow-xl flex items-center justify-between gap-3 animate-fade-in">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-9 h-9 rounded-xl bg-amber-500 text-neutral-950 flex items-center justify-center font-black shrink-0 shadow-md">
@@ -8115,10 +8147,13 @@ ${itemRows}
                         type="button"
                         onClick={() => {
                           setActiveTab('budgets');
+                          setBWizardStep(1);
+                          setWizardSuspended(false);
+                          setIsCreatingBudget(true);
                         }}
                         className="bg-neutral-800 hover:bg-neutral-750 text-amber-300 border border-amber-500/40 px-3 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all cursor-pointer select-none shrink-0"
                       >
-                        Ver Cesta
+                        Voltar à Cesta
                       </button>
                     </div>
                   )}
@@ -10290,18 +10325,23 @@ ${itemRows}
                                 description: `Porteira de alta resistência sob medida em ${gateWoodType} com ${gateRails} réguas. Kit Ferragens: ${gateHardware ? 'Sim' : 'Não'}.${hasCustomOverride ? ' Preço ajustado manualmente pelo marceneiro.' : ''}`
                               };
 
-                              let finalProd = customProd;
-                              const existing = products.find(p => p.code === customProd.code || p.name === customProd.name);
-                              if (existing) {
-                                finalProd = existing;
+                              // Usa o preço calculado AGORA (antes reaproveitava um produto antigo com preço velho)
+                              // e não enche o catálogo com um produto novo a cada projeto.
+                              const finalProd = customProd;
+
+                              if (wizardSuspended || editingBudgetId) {
+
+                                setBItems(prev => [...prev, { product: finalProd, quantity: 1 }]);
+
                               } else {
-                                setProducts(prev => [customProd, ...prev]);
+
+                                startNewBudget();
+
+                                setBItems([{ product: finalProd, quantity: 1 }]);
+
                               }
 
-                              setBItems(prev => [...prev, {
-                                product: finalProd,
-                                quantity: 1
-                              }]);
+                              setWizardSuspended(false);
 
                               setIsCreatingBudget(true);
                               setBWizardStep(1);
@@ -11095,18 +11135,23 @@ ${itemRows}
                                 }. Pés: ${tableLegs === 'iron' ? 'Aço Industrial' : tableLegs === 'x_wood' ? 'Pés em X Rústico' : 'Pilar de Madeira'}.${tableBenches ? ' Acompanha 2 bancos combinando.' : ''}${hasCustomOverride ? ' Preço ajustado manualmente pelo marceneiro.' : ''}`
                               };
 
-                              let finalProd = customProd;
-                              const existing = products.find(p => p.code === customProd.code || p.name === customProd.name);
-                              if (existing) {
-                                finalProd = existing;
+                              // Usa o preço calculado AGORA (antes reaproveitava um produto antigo com preço velho)
+                              // e não enche o catálogo com um produto novo a cada projeto.
+                              const finalProd = customProd;
+
+                              if (wizardSuspended || editingBudgetId) {
+
+                                setBItems(prev => [...prev, { product: finalProd, quantity: 1 }]);
+
                               } else {
-                                setProducts(prev => [customProd, ...prev]);
+
+                                startNewBudget();
+
+                                setBItems([{ product: finalProd, quantity: 1 }]);
+
                               }
 
-                              setBItems(prev => [...prev, {
-                                product: finalProd,
-                                quantity: 1
-                              }]);
+                              setWizardSuspended(false);
 
                               setIsCreatingBudget(true);
                               setBWizardStep(1);
@@ -11528,25 +11573,26 @@ ${itemRows}
                     />
                     <div className="flex items-center justify-between">
                       <span className="font-extrabold text-amber-500 text-[10px] uppercase tracking-wide flex items-center gap-1">
-                        <span>⚙️</span> Rastreabilidade de Campo (GPS & Foto Real)
+                        <span>📍</span> Local e foto da carga (opcional)
                       </span>
-                      <span className="text-[9px] font-mono text-zinc-500">Offline Ativo</span>
+                      
                     </div>
                     
                     <div className="grid grid-cols-2 gap-2">
                       {/* Geo tracking pill */}
                       <div className={`p-2 rounded-lg border flex flex-col justify-between gap-1.5 min-h-[64px] ${wizardGpsCoords ? 'bg-emerald-950/20 border-emerald-800/60' : 'bg-neutral-950/60 border-neutral-800'}`}>
                         <div className="flex justify-between items-center">
-                          <span className="text-[9.5px] font-bold text-zinc-200">🛰️ GPS / Localização</span>
+                          <span className="text-[9.5px] font-bold text-zinc-200">📍 Local da carga</span>
                           <span className={`w-1.5 h-1.5 rounded-full ${wizardGpsCoords ? 'bg-emerald-400' : 'bg-zinc-600'}`}></span>
                         </div>
                         <input
                           type="text"
                           value={wizardGpsCoords}
                           onChange={(e) => setWizardGpsCoords(e.target.value)}
-                          placeholder="Coords ou Talhão/Pátio"
+                          placeholder="Local, talhão ou pátio"
                           className="w-full bg-neutral-950 border border-neutral-800 rounded px-1.5 py-1 text-[9px] font-mono text-emerald-300 placeholder-zinc-600 outline-none focus:border-amber-500"
                         />
+                        {!Capacitor.isNativePlatform() && (
                         <button
                           type="button"
                           onClick={requestLocationPermission}
@@ -11554,6 +11600,7 @@ ${itemRows}
                         >
                           {wizardGpsCoords ? '↻ Atualizar GPS' : 'Capturar GPS'}
                         </button>
+                        )}
                       </div>
 
                       {/* Real Photo timber pill */}
@@ -11744,10 +11791,13 @@ ${itemRows}
                     <button
                       type="button"
                       onClick={() => {
+                        // Pausa o orçamento (a cesta fica guardada) e abre a calculadora de toras
+                        setWizardSuspended(true);
+                        setIsCreatingBudget(false);
                         setActiveTab('products');
                         setProductsSubTab('cubagem');
                         setProdCalcMode('toras');
-                        triggerNotification('Calculadora Huber aberta! Meça a tora e clique em "Adicionar ao Orçamento".');
+                        triggerNotification('Meça a tora e toque em "Embutir no Orçamento" pra voltar pra cesta.');
                       }}
                       className="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-xl px-3 py-2.5 text-left cursor-pointer select-none transition-all"
                     >
@@ -12380,7 +12430,7 @@ ${itemRows}
                                   const cInfo = WOOD_CATEGORY_INFO[catKey as WoodCategoryType] || WOOD_CATEGORY_INFO.all;
                                   const groupSubtotal = entries.reduce((sum, e) => {
                                     const it = e.item;
-                                    const calc = calculateProductItemValues(it.product, it, it.quantity);
+                                    const calc = calcBasketItem(it);
                                     return sum + calc.totalPrice;
                                   }, 0);
 
@@ -12396,7 +12446,7 @@ ${itemRows}
                                       </div>
 
                                       {entries.map(({ item, idx }) => {
-                                        const itemCalc = calculateProductItemValues(item.product, item, item.quantity);
+                                        const itemCalc = calcBasketItem(item);
                                         const qtyText = `${item.quantity} pçs (${itemCalc.specDescription}) • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç`;
                                         const itemTotal = itemCalc.totalPrice;
 
@@ -12583,7 +12633,7 @@ ${itemRows}
                                                         width: w, 
                                                         length: l, 
                                                         thickness: th,
-                                                        product: { ...it.product, price: calc.pricePerMeter || it.product.price }
+                                                        product: it.product
                                                       } : it));
                                                       setEditingBasketItemIdx(null);
                                                       triggerNotification(`Medidas atualizadas: ${w}cm x ${l}m!`);
@@ -12605,7 +12655,7 @@ ${itemRows}
 
                               // Sequential List (#1, #2, #3...)
                               return bItems.map((item, idx) => {
-                                const itemCalc = calculateProductItemValues(item.product, item, item.quantity);
+                                const itemCalc = calcBasketItem(item);
                                 const qtyText = `${item.quantity} pçs (${itemCalc.specDescription}) • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç`;
                                 const itemTotal = itemCalc.totalPrice;
                                 const pCat = getProductCategory(item.product);
@@ -12798,7 +12848,7 @@ ${itemRows}
                                                 width: w, 
                                                 length: l, 
                                                 thickness: th,
-                                                product: { ...it.product, price: calc.pricePerMeter || it.product.price }
+                                                product: it.product
                                               } : it));
                                               setEditingBasketItemIdx(null);
                                               triggerNotification(`Medidas atualizadas: ${w}cm x ${l}m!`);
@@ -13234,7 +13284,7 @@ ${itemRows}
                 {(viewingBudget.gpsCoords || viewingBudget.woodPhoto) && (
                   <div className="bg-neutral-950 p-3.5 rounded-2xl border border-neutral-850 space-y-2.5">
                     <span className="text-[10px] font-black text-amber-500 block uppercase tracking-wide flex items-center gap-1">
-                      <span>🛰️</span> Rastreabilidade Rural APK Activa
+                      <span>📍</span> Local e foto da carga
                     </span>
                     <div className="flex gap-3">
                       {viewingBudget.woodPhoto && (
@@ -13310,7 +13360,7 @@ ${itemRows}
                       onClick={() => {
                         const sep = '================================';
                         const lines = [
-                          companyProfile.name.toUpperCase(),
+                          (companyProfile.companyName || 'OrçaFácil Pro').toUpperCase(),
                           companyProfile.cnpj ? `CNPJ: ${companyProfile.cnpj}` : '',
                           companyProfile.phone ? `TEL: ${companyProfile.phone}` : '',
                           sep,
@@ -13382,8 +13432,10 @@ ${itemRows}
                   <div id="registered-invoice-card" className="space-y-3 flex-1 overflow-y-auto bg-zinc-100 pr-0.5">
                     <div className="flex justify-between items-center border-b border-zinc-300 pb-1.5">
                       <div className="text-left">
-                        <span className="font-bold text-xs uppercase tracking-wider block text-amber-800">OrçaFacil Pro</span>
-                        <span className="text-[7.5px] text-zinc-500 block font-mono">CNPJ: 00.320.123/0001-99</span>
+                        <span className="font-bold text-xs uppercase tracking-wider block text-amber-800">{companyProfile.companyName || 'Orçamento'}</span>
+                        {(companyProfile.cnpj || companyProfile.cpf) && (
+                          <span className="text-[7.5px] text-zinc-500 block font-mono">{companyProfile.cnpj ? `CNPJ: ${companyProfile.cnpj}` : `CPF: ${companyProfile.cpf}`}</span>
+                        )}
                       </div>
                       <div className="text-right font-mono text-[9px]">
                         <span className="font-bold block text-zinc-900">{viewingBudget.number}</span>
@@ -15218,7 +15270,6 @@ ${itemRows}
                   <div className="text-left">
                     <div className="flex items-center gap-2">
                       <h3 className="font-black text-xs sm:text-sm uppercase tracking-wide text-emerald-400">Decodificador Inteligente de WhatsApp & Mensagens</h3>
-                      <span className="bg-emerald-500/20 text-emerald-300 text-[8.5px] font-black px-2 py-0.5 rounded-full border border-emerald-500/30">NLP +80 Variáveis</span>
                     </div>
                     <p className="text-[10px] text-zinc-400 font-bold">Reconhece peças, pç, réguas, ripas, ripinhas, ripão, ripaozinho, mourões e dimensões</p>
                   </div>
@@ -16617,6 +16668,7 @@ ${itemRows}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="absolute inset-0 bg-neutral-950/80 z-[110] flex items-end justify-center"
+              onClick={() => setShowSyncInfoModal(false)}
             >
               <motion.div 
                 key="sync-modal-body"
@@ -16624,130 +16676,77 @@ ${itemRows}
                 animate={{ y: 0 }}
                 exit={{ y: '100%' }}
                 transition={{ type: 'spring', damping: 25, stiffness: 220 }}
-                className="w-full bg-neutral-900 border-t border-neutral-800 rounded-t-[2rem] p-5 pb-8 space-y-4 shadow-2xl relative select-none max-h-[85%] overflow-y-auto"
+                onClick={(e) => e.stopPropagation()}
+                className="w-full bg-neutral-900 border-t border-neutral-800 rounded-t-[2rem] p-5 pb-8 space-y-4 shadow-2xl relative max-h-[85%] overflow-y-auto text-left"
               >
-                {/* Header */}
                 <div className="flex justify-between items-center pb-2 border-b border-neutral-800">
-                  <div className="flex items-center gap-2">
-                    <div className={`p-1.5 rounded-lg ${
-                      syncStatus === 'syncing' ? 'bg-amber-955/20 text-amber-500' :
-                      syncStatus === 'pending' ? 'bg-rose-955/20 text-rose-500' :
-                      'bg-emerald-955/20 text-emerald-500'
-                    }`}>
-                      <Activity className="w-4 h-4 animate-pulse" />
-                    </div>
-                    <span className="font-extrabold text-xs uppercase tracking-wider text-zinc-100">Status de Sincronização</span>
-                  </div>
-                  <button 
+                  <span className="font-extrabold text-sm uppercase tracking-wider text-zinc-100 flex items-center gap-2">
+                    <Database className="w-4 h-4 text-emerald-400" /> Seus dados
+                  </span>
+                  <button
                     onClick={() => setShowSyncInfoModal(false)}
-                    className="w-8 h-8 rounded-full bg-neutral-800 hover:bg-neutral-700 flex items-center justify-center font-bold text-zinc-300 hover:text-white transition-colors cursor-pointer text-lg leading-none"
+                    className="bg-neutral-800 text-zinc-300 px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer"
                   >
-                    ×
+                    Fechar
                   </button>
                 </div>
 
-                {/* Connection Status Banner */}
-                <div className={`p-4 rounded-xl border flex items-start gap-3 ${
-                  !isOnline 
-                    ? 'bg-rose-950/25 border-rose-900/40 text-rose-200' 
-                    : 'bg-emerald-950/20 border-emerald-900/45 text-emerald-250'
-                }`}>
-                  <div className="mt-0.5 shrink-0">
-                    {isOnline ? (
-                      <Wifi className="w-4 h-4 text-emerald-400" />
+                {storageFullWarning && (
+                  <div className="bg-rose-950/40 border border-rose-800/60 rounded-xl p-3 text-xs text-rose-200 leading-relaxed">
+                    <strong className="block text-rose-300 mb-1">⚠️ A memória do app encheu</strong>
+                    A última alteração pode não ter sido gravada. Faça um backup agora e depois apague orçamentos antigos com foto ou assinatura.
+                  </div>
+                )}
+
+                <div className="bg-neutral-950 rounded-xl p-3 border border-neutral-800 text-xs text-zinc-300 leading-relaxed space-y-1.5">
+                  <p><strong className="text-zinc-100">Onde ficam:</strong> só neste celular, dentro do app. Não existe nuvem nem servidor.</p>
+                  <p><strong className="text-zinc-100">Espaço usado:</strong> {localStorageUsageKB().toLocaleString('pt-BR')} KB de ~5.000 KB.</p>
+                </div>
+
+                <div className={`rounded-xl p-3 border text-xs leading-relaxed ${lastAutoBackup ? 'bg-emerald-950/25 border-emerald-800/50 text-emerald-100' : 'bg-neutral-950 border-neutral-800 text-zinc-300'}`}>
+                  <strong className="block mb-1 text-emerald-300">Backup automático</strong>
+                  {isAutoBackupAvailable() ? (
+                    lastAutoBackup ? (
+                      <>
+                        Último: {new Date(lastAutoBackup.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}<br />
+                        Arquivo: <span className="font-mono text-[10.5px] break-all">{lastAutoBackup.path}</span><br />
+                        <span className="text-zinc-400">Fica na pasta Documentos e continua lá mesmo se desinstalar o app. Pra recuperar: Backup → Importar / Restaurar → escolher esse arquivo.</span>
+                      </>
                     ) : (
-                      <WifiOff className="w-4 h-4 text-rose-500 animate-pulse" />
-                    )}
-                  </div>
-                  <div className="space-y-0.5">
-                    <span className="font-extrabold text-xs block">
-                      Dispositivo: {isOnline ? 'Conectado à Internet' : 'Funcionando 100% Offline'}
-                    </span>
-                    <p className="text-[10px] text-zinc-400 leading-normal">
-                      {isOnline 
-                        ? 'Você está conectado à nuvem. Dados gravados localmente são automaticamente sincronizados com o servidor da madeireira.'
-                        : 'Nenhuma conexão ativa encontrada. Não se preocupe: seus orçamentos e clientes estão totalmente seguros no LocalStorage do celular.'
-                      }
-                    </p>
-                  </div>
+                      'Ainda não rodou. Ele salva sozinho alguns segundos depois de qualquer alteração.'
+                    )
+                  ) : (
+                    'Só funciona no app instalado no celular.'
+                  )}
                 </div>
 
-                {/* Sync State Detail */}
-                <div className="bg-neutral-950 p-4 rounded-xl border border-neutral-850 space-y-3 font-sans">
-                  <div className="flex justify-between items-center">
-                    <span className="text-[11px] font-bold text-zinc-400 uppercase tracking-wider">Modo de Segurança</span>
-                    <span className="text-[9px] bg-neutral-900 text-amber-500 border border-neutral-800 font-extrabold px-2 py-0.5 rounded-full uppercase tracking-wide">LocalStorage Ativo</span>
-                  </div>
-
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="text-zinc-500">Última Sincronização:</span>
-                    <span className="font-bold font-mono text-zinc-250">{lastSyncTime}</span>
-                  </div>
-
-                  <div className="flex justify-between items-center text-xs border-t border-neutral-900 pt-2.5">
-                    <span className="text-zinc-500">Status dos Orçamentos:</span>
-                    <span className={`font-black uppercase tracking-wide flex items-center gap-1.5 text-[10px] ${
-                      syncStatus === 'syncing' ? 'text-amber-500 animate-pulse' :
-                      syncStatus === 'pending' ? 'text-rose-500' : 'text-emerald-500'
-                    }`}>
-                      <span className={`w-2 h-2 rounded-full ${
-                        syncStatus === 'syncing' ? 'bg-amber-500 animate-ping' :
-                        syncStatus === 'pending' ? 'bg-rose-500 animate-pulse' : 'bg-emerald-500'
-                      }`}></span>
-                      {syncStatus === 'syncing' && 'Sincronizando Nuvem...'}
-                      {syncStatus === 'pending' && 'Alterações Pendentes'}
-                      {syncStatus === 'synced' && '100% Sincronizado'}
-                    </span>
-                  </div>
-
-                  {/* Quick stats on LocalStorage contents */}
-                  <div className="grid grid-cols-2 gap-2 text-[10px] mt-1 pt-2.5 border-t border-neutral-900 text-zinc-400 leading-tight">
-                    <div className="bg-neutral-900 p-2.5 rounded-lg border border-neutral-850">
-                      <span className="text-zinc-500 block">Clientes Locais:</span>
-                      <span className="text-xs font-black font-mono text-zinc-200">{clients.length} cadastrados</span>
-                    </div>
-                    <div className="bg-neutral-900 p-2.5 rounded-lg border border-neutral-850">
-                      <span className="text-zinc-500 block">Orçamentos no Banco:</span>
-                      <span className="text-xs font-black font-mono text-zinc-250">{budgets.length} salvos</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Actions */}
-                <div className="space-y-2 pt-2">
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => {
                       setShowSyncInfoModal(false);
+                      setBackupInitialTab('export');
+                      setBackupInitialScope('full_backup');
                       setShowBackupModal(true);
                     }}
-                    className="w-full py-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer border select-none bg-neutral-900 border-amber-500/50 text-amber-300 hover:bg-neutral-850"
+                    className="bg-emerald-500 text-neutral-950 font-black py-3 rounded-xl text-xs uppercase cursor-pointer"
                   >
-                    <Database className="w-4 h-4 text-amber-400" />
-                    <span>Backup de Itens & Restaurar (.JSON)</span>
+                    Backup agora
                   </button>
-
                   <button
+                    type="button"
                     onClick={() => {
-                      triggerSync();
+                      setShowSyncInfoModal(false);
+                      setBackupInitialTab('import');
+                      setBackupInitialScope('full_backup');
+                      setShowBackupModal(true);
                     }}
-                    disabled={syncStatus === 'syncing'}
-                    className={`w-full py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-all cursor-pointer border select-none ${
-                      syncStatus === 'syncing'
-                        ? 'bg-neutral-800 border-neutral-700 text-zinc-500 cursor-not-allowed'
-                        : 'bg-emerald-600 border-emerald-500 text-neutral-950 font-black hover:bg-emerald-500 hover:scale-[1.01] active:scale-[0.99] shadow-lg shadow-emerald-950/20'
-                    }`}
+                    className="bg-neutral-800 text-zinc-200 font-black py-3 rounded-xl text-xs uppercase cursor-pointer"
                   >
-                    <RefreshCw className={`w-4 h-4 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                    <span>{syncStatus === 'syncing' ? 'Sincronizando...' : 'Forçar Sincronização Agora'}</span>
+                    Restaurar
                   </button>
-                  
-                  <div className="text-center px-2">
-                    <span className="text-[9px] text-zinc-500 leading-normal max-w-[280px] inline-block">
-                      Segurança de Dados: Nenhuma alteração é perdida. O banco de dados SQLite local é espelhado no navegador do operador.
-                    </span>
-                  </div>
                 </div>
+                <p className="text-[10.5px] text-zinc-500">Dica: de vez em quando use "Backup agora" e mande o arquivo pro seu Google Drive ou WhatsApp. Se o celular for perdido ou formatado, é ele que salva tudo.</p>
               </motion.div>
             </motion.div>
           )}
@@ -17008,9 +17007,9 @@ ${itemRows}
                             onChange={(e) => setAttachBudgetId(e.target.value)}
                             className="w-full bg-neutral-950 border border-neutral-800 rounded-xl p-3 text-xs text-zinc-100 font-bold outline-none focus:border-amber-500 cursor-pointer"
                           >
-                            {editingBudgetId && (
+                            {(editingBudgetId || wizardSuspended) && (
                               <option value="existing_active">
-                                📋 Adicionar à Cesta do Orçamento em Edição ({bItems.length} materiais atuais)
+                                📋 Adicionar à Cesta do Orçamento em Andamento ({bItems.length} materiais atuais)
                               </option>
                             )}
                             {clientBudgets.map(b => (

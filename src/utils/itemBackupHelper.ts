@@ -1,4 +1,5 @@
 import { saveAndShareTextFile, SaveFileResult } from './nativeFile';
+import { localDateISO } from './localDate';
 import { Product, UnitType } from '../types';
 
 /**
@@ -78,7 +79,7 @@ export function exportProductsToCSV(products: Product[]): string {
  */
 export async function downloadProductsCSV(products: Product[], customFilename?: string): Promise<SaveFileResult & { filename: string }> {
   const csvContent = exportProductsToCSV(products);
-  const dateStr = new Date().toISOString().split('T')[0];
+  const dateStr = localDateISO();
   const filename = customFilename || `catalogo_madeiras_itens_${dateStr}.csv`;
   const r = await saveAndShareTextFile(filename, csvContent, 'text/csv;charset=utf-8', 'Catálogo de madeiras (CSV)');
   return { ...r, filename };
@@ -104,7 +105,7 @@ export function exportProductsToJSON(products: Product[]): string {
  */
 export async function downloadProductsJSON(products: Product[], customFilename?: string): Promise<SaveFileResult & { filename: string }> {
   const jsonContent = exportProductsToJSON(products);
-  const dateStr = new Date().toISOString().split('T')[0];
+  const dateStr = localDateISO();
   const filename = customFilename || `materiais_cadastrados_${dateStr}.json`;
   const r = await saveAndShareTextFile(filename, jsonContent, 'application/json;charset=utf-8', 'Materiais cadastrados (JSON)');
   return { ...r, filename };

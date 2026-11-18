@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { localDateISO } from '../utils/localDate';
 import { saveAndShareTextFile, copyTextSafe } from '../utils/nativeFile';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
@@ -282,7 +283,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         companyProfile
       };
       const jsonStr = JSON.stringify(data, null, 2);
-      const dateStr = new Date().toISOString().split('T')[0];
+      const dateStr = localDateISO();
       const filename = `backup_orcafacil_completo_${dateStr}.json`;
       const r = await saveAndShareTextFile(filename, jsonStr, 'application/json;charset=utf-8', 'Backup completo do OrçaFácil');
       if (!r.ok) {
