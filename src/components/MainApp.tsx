@@ -94,6 +94,37 @@ interface MainAppProps {
   isPresentationMode?: boolean;
 }
 
+// ===== Regras de preço (definidas pela UNIDADE do produto, não pelo nome) =====
+// PRANCHA / TABUA : preço por cm de largura por metro  -> largura × preço × comprimento
+// M               : preço por metro                    -> preço × comprimento
+// M3              : tora (Huber)                       -> volume × preço
+// M3_BLOCO        : bloco por m³                       -> esp × larg × comp × preço
+// MIL             : preço por milheiro
+// UN e o resto    : preço fixo por peça                -> preço × quantidade
+// A espessura NÃO muda o preço: é só informação (prancha 4 ou 6cm; tábua 2,5 / 3 / 4cm).
+type PricingKind = 'largura' | 'metro' | 'm3' | 'bloco' | 'milheiro' | 'unidade';
+const getPricingKind = (prod: { unit: string }): PricingKind => {
+  const u = (prod.unit || '').toUpperCase();
+  if (u === 'PRANCHA' || u === 'TABUA') return 'largura';
+  if (u === 'M' || u === 'ML') return 'metro';
+  if (u === 'M3') return 'm3';
+  if (u === 'M3_BLOCO') return 'bloco';
+  if (u === 'MIL') return 'milheiro';
+  return 'unidade';
+};
+const isPranchaProduct = (prod: { unit: string; name?: string }) =>
+  (prod.unit || '').toUpperCase() === 'PRANCHA' || /prancha|pranch[aã]o/i.test(prod.name || '');
+const getThicknessOptions = (prod: { unit: string; name?: string }): number[] =>
+  isPranchaProduct(prod) ? [4, 6] : [2.5, 3, 4];
+const getDefaultThickness = (prod: { unit: string; name?: string; description?: string; thickness?: number }): number => {
+  const opts = getThicknessOptions(prod);
+  const txt = `${prod.name || ''} ${prod.description || ''}`;
+  const m = txt.match(/(\d+(?:[.,]\d+)?)\s*cm\s*(?:de\s*)?espessura/i) || (prod.name || '').match(/prancha\s+de\s+(\d+(?:[.,]\d+)?)\s*cm/i) || txt.match(/(\d+(?:[.,]\d+)?)\s*x\s*\d+\s*cm/i);
+  const v = m ? parseFloat(m[1].replace(',', '.')) : prod.thickness || 0;
+  if (opts.includes(v)) return v;
+  return isPranchaProduct(prod) ? 6 : 3;
+};
+
 // Dados de exemplo das versões antigas (não são do usuário)
 const DEMO_BATCH_IDS = INITIAL_BATCHES.map(b => b.id);
 const DEMO_INVENTORY_IDS = INITIAL_INVENTORY.map(i => i.id);
@@ -2460,109 +2491,31 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       };
     }
 
-    if (isPrancha) {
-      const baseRateCm = prod.price > 0 ? prod.price : 2.00;
+    const kind = getPricingKind(prod);
+
+    if (kind === 'largura') {
       const curW = w > 0 ? w : 30;
       const curL = l > 0 ? l : 3;
-      pricePerMeter = curW * baseRateCm;
+      pricePerMeter = curW * prod.price;
       unitPiecePrice = pricePerMeter * curL;
-      specDescription = `${curW}cm larg × ${curL}m comp${th ? ` × ${th}cm esp` : ''}`;
-      formulaDesc = `${curW}cm larg × R$ ${baseRateCm.toFixed(2)}/cm × ${curL}m = R$ ${unitPiecePrice.toFixed(2)}/pç`;
-      return {
-        pricePerMeter,
-        unitPiecePrice,
-        totalPrice: unitPiecePrice * qty,
-        specDescription,
-        formulaDesc
-      };
-    }
-
-    if (isTabua) {
-      const baseRateCm = prod.price > 0 ? prod.price : 0.80;
-      const curW = w > 0 ? w : 25;
-      const curL = l > 0 ? l : 3;
-      pricePerMeter = curW * baseRateCm;
-      unitPiecePrice = pricePerMeter * curL;
-      specDescription = `${curW}cm larg × ${curL}m comp${th ? ` × ${th}cm esp` : ''}`;
-      formulaDesc = `${curW}cm larg × R$ ${baseRateCm.toFixed(2)}/cm × ${curL}m = R$ ${unitPiecePrice.toFixed(2)}/pç`;
-      return {
-        pricePerMeter,
-        unitPiecePrice,
-        totalPrice: unitPiecePrice * qty,
-        specDescription,
-        formulaDesc
-      };
-    }
-
-    if (isRegua) {
-      const curW = w > 0 ? w : 15;
-      const curL = l > 0 ? l : 3;
-      const baseRate = prod.price > 0 ? (prod.price / 15) : (6.50 / 15);
-      pricePerMeter = curW * baseRate;
-      unitPiecePrice = pricePerMeter * curL;
-      specDescription = `${curW}cm larg × ${curL}m comp`;
-      formulaDesc = `${curW}cm larg × ${curL}m comp (R$ ${pricePerMeter.toFixed(2)}/m)`;
-      return {
-        pricePerMeter,
-        unitPiecePrice,
-        totalPrice: unitPiecePrice * qty,
-        specDescription,
-        formulaDesc
-      };
-    }
-
-    // Peças, Estacas, Mourões, Pilares, Caibros, Ripões, Ripas:
-    // Conta interna padrão da indústria: R$ 0,20 por cm² de bitola por metro linear
-    // 12x12 = 144 cm² -> R$ 28,80/m
-    // 12x15 = 180 cm² -> R$ 36,00/m
-    // 13x16 = 208 cm² -> R$ 41,60/m
-    if (isEstacaOrPilar || isPecaEstrutural || isCaibro || isRipao || isRipa || (w > 0 && th > 0)) {
-      const dimMatch = pName.match(/(\d+(?:[.,]\d+)?)\s*[xX*×]\s*(\d+(?:[.,]\d+)?)/) || pCode.match(/(\d{2})(\d{2})/);
-      let baseArea = 0;
-      if (dimMatch && dimMatch[1] && dimMatch[2]) {
-        baseArea = (parseFloat(dimMatch[1].replace(',', '.')) || 0) * (parseFloat(dimMatch[2].replace(',', '.')) || 0);
-      }
-
-      const currentW = w > 0 ? w : 12;
-      const currentTh = th > 0 ? th : 12;
-      const currentL = l > 0 ? l : 3;
-      const currentArea = currentW * currentTh;
-
-      // Cálculo interno padrão: R$ 0,20 por cm² de bitola por metro linear
-      // 12x12 = 144 cm² -> R$ 28,80/m (3m = R$ 86,40)
-      // 12x15 = 180 cm² -> R$ 36,00/m (3m = R$ 108,00)
-      // 13x16 = 208 cm² -> R$ 41,60/m (3m = R$ 124,80)
-      // Usa SEMPRE o preço cadastrado: R$/m da bitola do cadastro ÷ área dela = R$ por cm²,
-      // e aplica na bitola escolhida. Só cai no R$ 0,20/cm² se o nome não tiver bitola.
-      let ratePerCm2 = 0.20;
-      if (baseArea > 0 && prod.price > 0) {
-        ratePerCm2 = prod.price / baseArea;
-      }
-
-      pricePerMeter = currentArea * ratePerCm2;
-      unitPiecePrice = pricePerMeter * currentL;
-      specDescription = `${currentW}×${currentTh}cm × ${currentL}m comp`;
-      formulaDesc = `${currentW}x${currentTh}cm (${currentArea}cm²) = R$ ${pricePerMeter.toFixed(2)}/m × ${currentL}m = R$ ${unitPiecePrice.toFixed(2)}/pç`;
-
-      return {
-        pricePerMeter,
-        unitPiecePrice,
-        totalPrice: unitPiecePrice * qty,
-        specDescription,
-        formulaDesc
-      };
-    }
-
-    if (unit === 'M' && l > 0) {
+      specDescription = `${curW}cm larg × ${curL}m${th ? ` × ${th}cm esp` : ''}`;
+      formulaDesc = `${curW}cm × R$ ${prod.price.toFixed(2)}/cm × ${curL}m = R$ ${unitPiecePrice.toFixed(2)}/pç`;
+    } else if (kind === 'metro') {
+      const curL = l > 0 ? l : 1;
       pricePerMeter = prod.price;
-      unitPiecePrice = pricePerMeter * l;
-      specDescription = `${l}m comp`;
-      formulaDesc = `R$ ${pricePerMeter.toFixed(2)}/m × ${l}m`;
+      unitPiecePrice = prod.price * curL;
+      specDescription = curL === 1 ? '1m (corrido)' : `${curL}m`;
+      formulaDesc = `R$ ${prod.price.toFixed(2)}/m × ${curL}m`;
+    } else if (kind === 'milheiro') {
+      pricePerMeter = prod.price;
+      unitPiecePrice = prod.price / 1000;
+      specDescription = 'milheiro';
+      formulaDesc = `R$ ${prod.price.toFixed(2)}/milheiro`;
     } else {
       pricePerMeter = prod.price;
       unitPiecePrice = prod.price;
-      specDescription = `${unit}`;
-      formulaDesc = `R$ ${prod.price.toFixed(2)}/${unit}`;
+      specDescription = 'peça';
+      formulaDesc = `R$ ${prod.price.toFixed(2)}/${unit || 'un'}`;
     }
 
     return {
@@ -4163,28 +4116,40 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       const isRegua = pCode.startsWith('REG') || /r[eé]gua/i.test(pName);
       const isRipaOrCaibro = pCode.startsWith('RPA') || pCode.startsWith('RPI') || pCode.startsWith('CAI') || /ripa|rip[aã]o|caibro/i.test(pName);
       
-      let defaultLen = 3;
-      if (isPillar || isEstaca) {
-        defaultLen = 2.2;
-      } else if (isRegua) {
-        defaultLen = 3;
-      } else if (isRipaOrCaibro) {
-        defaultLen = 1; // default to 1 for metragem corrida
-      } else if (unit === 'M3') {
-        defaultLen = 4;
-      } else if (unit === 'M') {
-        defaultLen = 3;
+      const kind = prod ? getPricingKind(prod) : 'unidade';
+      const desc = prod?.description || '';
+      const descLen = desc.match(/comprimento\s*(\d+(?:[.,]\d+)?)\s*m/i) || desc.match(/de\s+(\d+(?:[.,]\d+)?)\s*m\b/i);
+      const descSection = desc.match(/(\d+(?:[.,]\d+)?)\s*x\s*(\d+(?:[.,]\d+)?)\s*cm/i);
+      const lenFromDesc = descLen ? parseFloat(descLen[1].replace(',', '.')) : 0;
+
+      if (kind === 'largura') {
+        const wFromDesc = descSection ? parseFloat(descSection[2].replace(',', '.')) : 0;
+        return {
+          width: prod?.width || wFromDesc || (isPrancha ? 30 : 25),
+          length: prod?.length || lenFromDesc || 3,
+          diameter: 0,
+          thickness: getDefaultThickness(prod!)
+        };
       }
-
-      const defaultWidth = prod?.width || parsedWd || (isPrancha ? 30 : isTabua ? 25 : isRegua ? 15 : isPillar ? 15 : isEstaca ? 12 : 12);
-      const defaultThickness = prod?.thickness || parsedTh || (isPrancha ? 5 : isTabua ? 2.5 : isRegua ? 3 : isPillar ? 15 : isEstaca ? 12 : 6);
-
-      return {
-        width: defaultWidth,
-        length: prod?.length || defaultLen,
-        diameter: prod?.diameter || 40,
-        thickness: defaultThickness
-      };
+      if (kind === 'metro') {
+        let defaultLen = 3;
+        if (isPillar || isEstaca) defaultLen = 2.2;
+        else if (isRipaOrCaibro) defaultLen = 1;
+        return {
+          width: parsedWd || undefined as any,
+          length: prod?.length || defaultLen,
+          diameter: 0,
+          thickness: parsedTh || undefined as any
+        };
+      }
+      if (kind === 'm3') {
+        return { width: 0, length: prod?.length || 4, diameter: prod?.diameter || 40, thickness: 0 };
+      }
+      if (kind === 'bloco') {
+        return { width: prod?.width || parsedWd || 20, length: prod?.length || 3, diameter: 0, thickness: prod?.thickness || parsedTh || 6 };
+      }
+      // unidade / milheiro: preço fixo, sem medidas
+      return { width: 0, length: 0, diameter: 0, thickness: 0 };
     }
     return prodDimensions[productId];
   };
@@ -4488,7 +4453,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       return {
         productId: item.product.id,
         productName: item.product.name,
-        price: keepsCatalogPrice ? item.product.price : (calc.pricePerMeter || item.product.price),
+        price: item.product.price, // tábua/prancha: R$/cm; metro: R$/m; tora/bloco: R$/m³; peça: R$/un
         quantity: item.quantity,
         unit: item.product.unit,
         diameter: item.diameter,
@@ -6090,7 +6055,7 @@ ${itemRows}
                 </AnimatePresence>
               </div>
               
-              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.04</span>
+              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.05</span>
             </div>
           </motion.div>
         )}
@@ -11963,6 +11928,47 @@ ${itemRows}
                         const specLabel = itemCalc.specDescription;
 
                         const isExpanded = expandedCatalogId === p.id || wizardFilteredProducts.length === 1;
+                        const pKind = getPricingKind(p);
+                        const renderDimRow = (field: 'width' | 'length' | 'thickness', label: string, presets: number[], unitLabel: string) => {
+                          const cur = (dims as any)[field] || 0;
+                          const typed = (customInputs as any)[field];
+                          const customActive = typed !== undefined && String(typed).trim() !== '';
+                          const fmt = (v: number) => (field === 'length' && v === 1 && pKind === 'metro' ? 'Corrido (1m)' : `${String(v).replace('.', ',')}${unitLabel}`);
+                          return (
+                            <div className="space-y-1">
+                              <div className="flex justify-between items-center text-[10px]">
+                                <span className="text-zinc-400 uppercase font-extrabold">{label} ({unitLabel}):</span>
+                                <span className="font-mono text-amber-400 font-bold">{String(cur).replace('.', ',')} {unitLabel}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                {presets.map(v => (
+                                  <button
+                                    key={v}
+                                    type="button"
+                                    onClick={() => selectPresetDim(p.id, field, v)}
+                                    className={`px-2.5 py-1.5 rounded-lg font-mono text-[11px] font-bold border cursor-pointer whitespace-nowrap ${
+                                      !customActive && cur === v ? 'bg-amber-500 text-neutral-950 border-amber-400 font-black' : 'bg-neutral-950 text-zinc-400 border-neutral-800'
+                                    }`}
+                                  >
+                                    {fmt(v)}
+                                  </button>
+                                ))}
+                                <div className={`flex items-center gap-1 bg-neutral-950 px-2 py-1 rounded-lg border ${customActive || (!presets.includes(cur) && cur > 0) ? 'border-amber-400' : 'border-neutral-800'}`}>
+                                  <span className="text-[10px] text-zinc-400 font-extrabold uppercase">Outro:</span>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={typed !== undefined ? typed : (!presets.includes(cur) && cur > 0 ? String(cur) : '')}
+                                    onChange={(e) => handleCustomDimChange(p.id, field, e.target.value)}
+                                    placeholder="—"
+                                    className="w-12 text-center font-mono text-xs font-bold text-amber-300 bg-transparent outline-none placeholder:text-zinc-600"
+                                  />
+                                  <span className="text-[10px] text-zinc-500 font-mono">{unitLabel}</span>
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        };
 
                         return (
                           <div 
@@ -11987,19 +11993,17 @@ ${itemRows}
                                 </div>
                                 <h5 className="text-base font-black text-zinc-150 leading-snug block mt-1">{p.name}</h5>
                                 <p className="text-sm text-yellow-500 font-extrabold mt-1">
-                                  {isPrancha ? (
-                                    `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} cm/m • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç (${dims.width}cm × ${dims.length}m)`
-                                  ) : isTabua ? (
-                                    `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} cm/m • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç (${dims.width}cm × ${dims.length}m)`
-                                  ) : hasExtraDimension && p.unit !== 'M3' && p.unit !== 'M3_BLOCO' ? (
-                                    `R$ ${itemCalc.pricePerMeter.toFixed(2)}/m • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç (${dims.width}×${dims.thickness}cm × ${dims.length}m)`
-                                  ) : p.unit === 'M3' ? (
-                                    `R$ ${p.price.toLocaleString('pt-BR')}/m³ • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/tora`
-                                  ) : p.unit === 'M3_BLOCO' ? (
-                                    `R$ ${p.price.toLocaleString('pt-BR')}/m³ (Bloco) • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç`
-                                  ) : (
-                                    `R$ ${itemCalc.pricePerMeter.toFixed(2)}/${p.unit} • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç`
-                                  )}
+                                  {pKind === 'largura'
+                                    ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} por cm/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/pç (${dims.width}cm × ${String(dims.length).replace('.', ',')}m)`
+                                    : pKind === 'metro'
+                                      ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/pç de ${String(dims.length).replace('.', ',')}m`
+                                      : pKind === 'm3'
+                                        ? `R$ ${p.price.toLocaleString('pt-BR')}/m³ • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/tora`
+                                        : pKind === 'bloco'
+                                          ? `R$ ${p.price.toLocaleString('pt-BR')}/m³ (bloco) • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/pç`
+                                          : pKind === 'milheiro'
+                                            ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/milheiro`
+                                            : `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} a peça`}
                                 </p>
                               </div>
 
@@ -12016,154 +12020,41 @@ ${itemRows}
                             </div>
 
                             {isExpanded && (<>
-                            {/* Dimension Selectors with Presets and 'Outros' input box */}
-                            {hasDimensions && (
+                            {/* Medidas: só o que muda o preço (largura em prancha/tábua, comprimento) + espessura informativa */}
+                            {(pKind === 'largura' || pKind === 'metro' || pKind === 'bloco') && (
                               <div className="pt-2 border-t border-neutral-850 space-y-2.5 text-xs">
-                                {/* 1. LARGURA (CM): Botões + Caixinha Outros */}
-                                <div className="space-y-1">
-                                  <div className="flex justify-between items-center text-[10px]">
-                                    <span className="text-zinc-400 uppercase font-extrabold flex items-center gap-1">
-                                      <span>↔️</span> Largura (cm):
-                                    </span>
-                                    <span className="font-mono text-amber-400 font-bold">{dims.width || 0} cm</span>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    {widthPresets.map(w => {
-                                      const isSelected = !isCustomWidthActive && dims.width === w;
-                                      return (
-                                        <button
-                                          key={w}
-                                          type="button"
-                                          onClick={() => selectPresetDim(p.id, 'width', w)}
-                                          className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border transition-all cursor-pointer whitespace-nowrap ${
-                                            isSelected 
-                                              ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm font-black' 
-                                              : 'bg-neutral-950 text-zinc-400 border-neutral-800 hover:border-neutral-700 hover:text-zinc-200'
-                                          }`}
-                                        >
-                                          {w}cm
-                                        </button>
-                                      );
-                                    })}
-
-                                    {/* Caixinha OUTROS com espaço de texto para digitar largura */}
-                                    <div className={`flex items-center gap-1 bg-neutral-950 px-2 py-1 rounded-lg border transition-all ${
-                                      isCustomWidthActive || (!widthPresets.includes(dims.width) && dims.width > 0)
-                                        ? 'border-amber-400 ring-1 ring-amber-400/40 bg-amber-950/20'
-                                        : 'border-neutral-800 focus-within:border-amber-500'
-                                    }`}>
-                                      <span className="text-[10px] text-zinc-400 font-extrabold uppercase whitespace-nowrap">Outros:</span>
-                                      <input
-                                        type="text"
-                                        inputMode="decimal"
-                                        value={customInputs.width !== undefined ? customInputs.width : (!widthPresets.includes(dims.width) && dims.width > 0 ? String(dims.width) : '')}
-                                        onChange={(e) => handleCustomDimChange(p.id, 'width', e.target.value)}
-                                        placeholder="Digitar"
-                                        className="w-14 text-center font-mono text-xs font-bold text-amber-300 bg-transparent outline-none placeholder:text-zinc-600"
-                                        title="Digite outra largura em centímetros (ex: 12, 13, 28, 32)"
-                                      />
-                                      <span className="text-[10px] text-zinc-500 font-mono">cm</span>
-                                    </div>
-                                  </div>
-                                </div>
-
-                                {/* 2. ESPESSURA / BITOLA 2 (CM) - 'uma a mais' para estacas, peças, pilares, caibros, etc. */}
-                                {hasExtraDimension && (
+                                {(pKind === 'largura' || pKind === 'bloco') && renderDimRow('width', '↔️ Largura', pKind === 'largura' ? (isPranchaProduct(p) ? [20, 25, 30, 35, 40, 50] : [15, 20, 25, 30, 35, 40]) : [15, 20, 25, 30], 'cm')}
+                                {pKind === 'largura' && (
                                   <div className="space-y-1">
                                     <div className="flex justify-between items-center text-[10px]">
-                                      <span className="text-zinc-400 uppercase font-extrabold flex items-center gap-1">
-                                        <span>🧱</span> Espessura / Bitola 2 (cm):
-                                      </span>
-                                      <span className="font-mono text-amber-400 font-bold">{dims.thickness || 0} cm</span>
+                                      <span className="text-zinc-400 uppercase font-extrabold">🧱 Espessura <span className="normal-case font-bold text-zinc-500">(não muda o preço)</span></span>
+                                      <span className="font-mono text-amber-400 font-bold">{dims.thickness} cm</span>
                                     </div>
                                     <div className="flex items-center gap-1.5 flex-wrap">
-                                      {thicknessPresets.map(th => {
-                                        const isSelected = !isCustomThicknessActive && dims.thickness === th;
-                                        return (
-                                          <button
-                                            key={th}
-                                            type="button"
-                                            onClick={() => selectPresetDim(p.id, 'thickness', th)}
-                                            className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border transition-all cursor-pointer whitespace-nowrap ${
-                                              isSelected 
-                                                ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm font-black' 
-                                                : 'bg-neutral-950 text-zinc-400 border-neutral-800 hover:border-neutral-700 hover:text-zinc-200'
-                                            }`}
-                                          >
-                                            {th}cm
-                                          </button>
-                                        );
-                                      })}
-
-                                      {/* Caixinha OUTROS com espaço de texto para digitar espessura/bitola */}
-                                      <div className={`flex items-center gap-1 bg-neutral-950 px-2 py-1 rounded-lg border transition-all ${
-                                        isCustomThicknessActive || (!thicknessPresets.includes(dims.thickness || 0) && (dims.thickness || 0) > 0)
-                                          ? 'border-amber-400 ring-1 ring-amber-400/40 bg-amber-950/20'
-                                          : 'border-neutral-800 focus-within:border-amber-500'
-                                      }`}>
-                                        <span className="text-[10px] text-zinc-400 font-extrabold uppercase whitespace-nowrap">Outros:</span>
-                                        <input
-                                          type="text"
-                                          inputMode="decimal"
-                                          value={customInputs.thickness !== undefined ? customInputs.thickness : (!thicknessPresets.includes(dims.thickness || 0) && (dims.thickness || 0) > 0 ? String(dims.thickness) : '')}
-                                          onChange={(e) => handleCustomDimChange(p.id, 'thickness', e.target.value)}
-                                          placeholder="Digitar"
-                                          className="w-14 text-center font-mono text-xs font-bold text-amber-300 bg-transparent outline-none placeholder:text-zinc-600"
-                                          title="Digite outra espessura em centímetros (ex: 12, 15, 16)"
-                                        />
-                                        <span className="text-[10px] text-zinc-500 font-mono">cm</span>
-                                      </div>
+                                      {getThicknessOptions(p).map(t => (
+                                        <button
+                                          key={t}
+                                          type="button"
+                                          onClick={() => selectPresetDim(p.id, 'thickness', t)}
+                                          className={`px-3 py-1.5 rounded-lg font-mono text-[11px] font-bold border cursor-pointer ${
+                                            dims.thickness === t ? 'bg-amber-500 text-neutral-950 border-amber-400 font-black' : 'bg-neutral-950 text-zinc-400 border-neutral-800'
+                                          }`}
+                                        >
+                                          {String(t).replace('.', ',')}cm
+                                        </button>
+                                      ))}
                                     </div>
                                   </div>
                                 )}
-
-                                {/* 3. COMPRIMENTO (M): Botões + Caixinha Outros */}
-                                <div className="space-y-1">
-                                  <div className="flex justify-between items-center text-[10px]">
-                                    <span className="text-zinc-400 uppercase font-extrabold flex items-center gap-1">
-                                      <span>↕️</span> Comprimento (m):
-                                    </span>
-                                    <span className="font-mono text-amber-400 font-bold">{dims.length || 0} m</span>
-                                  </div>
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    {lengthPresets.map(l => {
-                                      const isSelected = !isCustomLengthActive && dims.length === l;
-                                      return (
-                                        <button
-                                          key={l}
-                                          type="button"
-                                          onClick={() => selectPresetDim(p.id, 'length', l)}
-                                          className={`px-2.5 py-1 rounded-lg font-mono text-[11px] font-bold border transition-all cursor-pointer whitespace-nowrap ${
-                                            isSelected 
-                                              ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm font-black' 
-                                              : 'bg-neutral-950 text-zinc-400 border-neutral-800 hover:border-neutral-700 hover:text-zinc-200'
-                                          }`}
-                                        >
-                                          {l === 1 ? '1m corrido' : `${l}m`}
-                                        </button>
-                                      );
-                                    })}
-
-                                    {/* Caixinha OUTROS com espaço de texto para digitar comprimento */}
-                                    <div className={`flex items-center gap-1 bg-neutral-950 px-2 py-1 rounded-lg border transition-all ${
-                                      isCustomLengthActive || (!lengthPresets.includes(dims.length) && dims.length > 0)
-                                        ? 'border-amber-400 ring-1 ring-amber-400/40 bg-amber-950/20'
-                                        : 'border-neutral-800 focus-within:border-amber-500'
-                                    }`}>
-                                      <span className="text-[10px] text-zinc-400 font-extrabold uppercase whitespace-nowrap">Outros:</span>
-                                      <input
-                                        type="text"
-                                        inputMode="decimal"
-                                        value={customInputs.length !== undefined ? customInputs.length : (!lengthPresets.includes(dims.length) && dims.length > 0 ? String(dims.length) : '')}
-                                        onChange={(e) => handleCustomDimChange(p.id, 'length', e.target.value)}
-                                        placeholder="Digitar"
-                                        className="w-14 text-center font-mono text-xs font-bold text-amber-300 bg-transparent outline-none placeholder:text-zinc-600"
-                                        title="Digite outro comprimento em metros (ex: 2.2, 3.2, 4.5)"
-                                      />
-                                      <span className="text-[10px] text-zinc-500 font-mono">m</span>
-                                    </div>
-                                  </div>
-                                </div>
+                                {pKind === 'bloco' && renderDimRow('thickness', '🧱 Espessura', [4, 5, 6, 8, 10], 'cm')}
+                                {renderDimRow(
+                                  'length',
+                                  '↕️ Comprimento',
+                                  pKind === 'metro'
+                                    ? (isCaibroOrRipao ? [1, 2, 2.5, 3, 4, 5, 6] : isEstacaOrPilar ? [2, 2.2, 2.5, 3, 3.5, 4] : [1, 2, 2.5, 3, 3.5, 4, 5, 6])
+                                    : [2, 2.5, 3, 3.5, 4, 5, 6],
+                                  'm'
+                                )}
                               </div>
                             )}
 
@@ -12534,7 +12425,7 @@ ${itemRows}
                                                       setEditingBasketItemIdx(idx);
                                                       setEditBasketWidth(String(item.width || '25'));
                                                       setEditBasketLength(String(item.length || '3'));
-                                                      setEditBasketThickness(String(item.thickness || '5'));
+                                                      setEditBasketThickness(String(item.thickness || getDefaultThickness(item.product)));
                                                     }
                                                   }}
                                                   className={`p-1.5 rounded transition-colors cursor-pointer ${
@@ -12582,16 +12473,7 @@ ${itemRows}
                                                   <span className="font-mono text-zinc-400">Atualiza valor em tempo real</span>
                                                 </div>
                                                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                                                  <div>
-                                                    <span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Largura (cm):</span>
-                                                    <input
-                                                      type="number"
-                                                      step="0.5"
-                                                      value={editBasketWidth}
-                                                      onChange={(e) => setEditBasketWidth(e.target.value)}
-                                                      className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none"
-                                                    />
-                                                  </div>
+                                                  {(getPricingKind(item.product) === 'largura' || getPricingKind(item.product) === 'bloco') && (<div><span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Largura (cm):</span><input type="number" step="0.5" value={editBasketWidth} onChange={(e) => setEditBasketWidth(e.target.value)} className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none" /></div>)}
                                                   <div>
                                                     <span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Comprimento (m):</span>
                                                     <input
@@ -12602,16 +12484,7 @@ ${itemRows}
                                                       className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none"
                                                     />
                                                   </div>
-                                                  <div>
-                                                    <span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Espessura (cm):</span>
-                                                    <input
-                                                      type="number"
-                                                      step="0.5"
-                                                      value={editBasketThickness}
-                                                      onChange={(e) => setEditBasketThickness(e.target.value)}
-                                                      className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-zinc-300 font-bold text-xs outline-none"
-                                                    />
-                                                  </div>
+                                                  {getPricingKind(item.product) === 'largura' && (<div><span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Espessura (cm):</span><select value={editBasketThickness} onChange={(e) => setEditBasketThickness(e.target.value)} className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-zinc-300 font-bold text-xs outline-none">{getThicknessOptions(item.product).map(t => <option key={t} value={String(t)}>{String(t).replace('.', ',')} cm</option>)}</select></div>)}
                                                 </div>
                                                 <div className="flex justify-end gap-1.5 pt-1">
                                                   <button
@@ -12624,9 +12497,7 @@ ${itemRows}
                                                   <button
                                                     type="button"
                                                     onClick={() => {
-                                                      const w = parseFloat(editBasketWidth) || item.width || 25;
-                                                      const l = parseFloat(editBasketLength) || item.length || 3;
-                                                      const th = parseFloat(editBasketThickness) || item.thickness || 5;
+                                                      const k = getPricingKind(item.product); const w = (k === 'largura' || k === 'bloco') ? (parseFloat(editBasketWidth) || item.width || 25) : (item.width as number); const l = parseFloat(editBasketLength) || item.length || 3; const th = k === 'largura' ? (parseFloat(editBasketThickness) || item.thickness || getDefaultThickness(item.product)) : (item.thickness as number);
                                                       const calc = calculateProductItemValues(item.product, { width: w, length: l, thickness: th }, item.quantity);
                                                       setBItems(prev => prev.map((it, i) => i === idx ? { 
                                                         ...it, 
@@ -12749,7 +12620,7 @@ ${itemRows}
                                               setEditingBasketItemIdx(idx);
                                               setEditBasketWidth(String(item.width || '25'));
                                               setEditBasketLength(String(item.length || '3'));
-                                              setEditBasketThickness(String(item.thickness || '5'));
+                                              setEditBasketThickness(String(item.thickness || getDefaultThickness(item.product)));
                                             }
                                           }}
                                           className={`p-1.5 rounded transition-colors cursor-pointer ${
@@ -12797,16 +12668,7 @@ ${itemRows}
                                           <span className="font-mono text-zinc-400">Atualiza valor em tempo real</span>
                                         </div>
                                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                                          <div>
-                                            <span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Largura (cm):</span>
-                                            <input
-                                              type="number"
-                                              step="0.5"
-                                              value={editBasketWidth}
-                                              onChange={(e) => setEditBasketWidth(e.target.value)}
-                                              className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none"
-                                            />
-                                          </div>
+                                          {(getPricingKind(item.product) === 'largura' || getPricingKind(item.product) === 'bloco') && (<div><span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Largura (cm):</span><input type="number" step="0.5" value={editBasketWidth} onChange={(e) => setEditBasketWidth(e.target.value)} className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none" /></div>)}
                                           <div>
                                             <span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Comprimento (m):</span>
                                             <input
@@ -12817,16 +12679,7 @@ ${itemRows}
                                               className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none"
                                             />
                                           </div>
-                                          <div>
-                                            <span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Espessura (cm):</span>
-                                            <input
-                                              type="number"
-                                              step="0.5"
-                                              value={editBasketThickness}
-                                              onChange={(e) => setEditBasketThickness(e.target.value)}
-                                              className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-zinc-300 font-bold text-xs outline-none"
-                                            />
-                                          </div>
+                                          {getPricingKind(item.product) === 'largura' && (<div><span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Espessura (cm):</span><select value={editBasketThickness} onChange={(e) => setEditBasketThickness(e.target.value)} className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-zinc-300 font-bold text-xs outline-none">{getThicknessOptions(item.product).map(t => <option key={t} value={String(t)}>{String(t).replace('.', ',')} cm</option>)}</select></div>)}
                                         </div>
                                         <div className="flex justify-end gap-1.5 pt-1">
                                           <button
@@ -12839,9 +12692,7 @@ ${itemRows}
                                           <button
                                             type="button"
                                             onClick={() => {
-                                              const w = parseFloat(editBasketWidth) || item.width || 25;
-                                              const l = parseFloat(editBasketLength) || item.length || 3;
-                                              const th = parseFloat(editBasketThickness) || item.thickness || 5;
+                                              const k = getPricingKind(item.product); const w = (k === 'largura' || k === 'bloco') ? (parseFloat(editBasketWidth) || item.width || 25) : (item.width as number); const l = parseFloat(editBasketLength) || item.length || 3; const th = k === 'largura' ? (parseFloat(editBasketThickness) || item.thickness || getDefaultThickness(item.product)) : (item.thickness as number);
                                               const calc = calculateProductItemValues(item.product, { width: w, length: l, thickness: th }, item.quantity);
                                               setBItems(prev => prev.map((it, i) => i === idx ? { 
                                                 ...it, 

@@ -379,6 +379,16 @@ function findCatalogMatch(
     );
   }
 
+  if (type === 'tabua' || type === 'prancha') {
+    // Prefere o produto da espécie pedida e, se tiver, da largura pedida (ex: "tábua de pinus 20")
+    const word = type === 'tabua' ? 'tabua' : 'prancha';
+    const sameKind = catalogProducts.filter(p => stripAccents(p.name).includes(word));
+    const sameWood = sameKind.filter(p => stripAccents(p.name).includes(woodLower));
+    const byWidth = width ? sameWood.find(p => new RegExp(`\\b${width}\\s*cm`).test(stripAccents(p.name))) : undefined;
+    if (byWidth) return byWidth;
+    if (woodLower !== 'eucalipto' && sameWood.length) return sameWood[0];
+  }
+
   if (type === 'tabua') {
     return (
       catalogProducts.find(p => p.code === 'TAB-EUC') ||
