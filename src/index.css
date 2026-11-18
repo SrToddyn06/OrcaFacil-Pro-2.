@@ -1,5 +1,23 @@
 @import "tailwindcss";
 
+/* Fonte embutida no app: no Xiaomi o WebView trocava a fonte do sistema por uma
+   serifada ("de jornal"). Com a Inter dentro do APK, app e imagem do orçamento
+   ficam iguais em qualquer celular. */
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./assets/fonts/inter-latin-wght-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Inter";
+  font-style: italic;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./assets/fonts/inter-latin-wght-italic.woff2") format("woff2");
+}
+
 /* =====================================================================
    TEMA DA MARCA (Ronildo Madeiras) — visual minimalista
    O app tem milhares de classes "amber"/"yellow"/"indigo" espalhadas.
@@ -9,8 +27,8 @@
    - textos que eram amarelos viram claros/neutros (menos poluição)
    ===================================================================== */
 @theme {
-  --font-sans: "Roboto", "Noto Sans", "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif;
-  --font-mono: "Roboto", "Noto Sans", "Segoe UI", -apple-system, Arial, sans-serif;
+  --font-sans: "Inter", "Roboto", "Noto Sans", Arial, sans-serif;
+  --font-mono: "Inter", "Roboto", "Noto Sans", Arial, sans-serif;
 
   --color-amber-50: #fef2f2;
   --color-amber-100: #fde3e3;
@@ -93,4 +111,8 @@ body {
 [class*="bg-gradient-to-"][class*="from-amber"],
 [class*="bg-gradient-to-"][class*="from-amber"] * {
   color: #f4f4f5;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
 }

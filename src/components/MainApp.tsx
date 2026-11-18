@@ -6233,7 +6233,7 @@ ${itemRows}
             const DARK = '#26262a';
             return (
               <div style={{ position: 'fixed', left: -10000, top: 0, pointerEvents: 'none' }} aria-hidden="true">
-                <div id={domId} style={{ width: 480, background: '#ffffff', color: DARK, fontFamily: 'Roboto, "Noto Sans", Arial, sans-serif' }}>
+                <div id={domId} style={{ width: 480, background: '#ffffff', color: DARK, fontFamily: 'Inter, Roboto, "Noto Sans", Arial, sans-serif' }}>
                   {/* Cabeçalho da empresa */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '20px 20px 16px' }}>
                     <img src={companyProfile.logo || defaultLogoMark} alt="" style={{ width: 64, height: 64, objectFit: 'contain', flexShrink: 0 }} />
@@ -6255,12 +6255,15 @@ ${itemRows}
                   {/* Faixa vermelha */}
                   <div style={{ background: RED, color: '#fff', padding: '10px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 16, fontWeight: 800, letterSpacing: 3 }}>ORÇAMENTO</span>
-                    <span style={{ fontSize: 12.5, fontWeight: 600 }}>Nº {b.number}  •  {b.date.split('-').reverse().join('/')}</span>
+                    <span style={{ textAlign: 'right', lineHeight: 1.3 }}>
+                      <span style={{ display: 'block', fontSize: 12.5, fontWeight: 700 }}>Nº {b.number}  •  {b.date.split('-').reverse().join('/')}</span>
+                      <span style={{ display: 'block', fontSize: 11, fontWeight: 500, opacity: 0.9 }}>Válido por {b.validityDays} dias</span>
+                    </span>
                   </div>
 
-                  {/* Cliente */}
-                  <div style={{ padding: '16px 20px 4px', display: 'flex', justifyContent: 'space-between', gap: 14 }}>
-                    <div style={{ minWidth: 0, visibility: b.clientName ? 'visible' : 'hidden' }}>
+                  {/* Cliente (só aparece se tiver nome) */}
+                  {b.clientName && (
+                    <div style={{ padding: '16px 20px 2px' }}>
                       <div style={{ fontSize: 10.5, fontWeight: 700, color: '#888', letterSpacing: 1.2 }}>CLIENTE</div>
                       <div style={{ fontSize: 19, fontWeight: 700, marginTop: 1 }}>{b.clientName}</div>
                       {(client?.phone || client?.address) && (
@@ -6269,14 +6272,10 @@ ${itemRows}
                         </div>
                       )}
                     </div>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <div style={{ fontSize: 10.5, fontWeight: 700, color: '#888', letterSpacing: 1.2 }}>VALIDADE</div>
-                      <div style={{ fontSize: 15, fontWeight: 700, marginTop: 1 }}>{b.validityDays} dias</div>
-                    </div>
-                  </div>
+                  )}
 
                   {/* Itens */}
-                  <div style={{ padding: '12px 20px 0' }}>
+                  <div style={{ padding: (b.clientName ? '12px' : '18px') + ' 20px 0' }}>
                     <div style={{ display: 'flex', fontSize: 10.5, fontWeight: 700, color: '#888', letterSpacing: 1.2, padding: '0 8px 6px', borderBottom: `2px solid ${DARK}` }}>
                       <span style={{ flex: 1 }}>MATERIAL</span>
                       <span style={{ width: 62, textAlign: 'center' }}>QTD</span>
@@ -6320,7 +6319,7 @@ ${itemRows}
                   {/* Rodapé */}
                   <div style={{ marginTop: 20, background: DARK, color: '#fff', padding: '12px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12 }}>
                     <span style={{ fontWeight: 700 }}>{companyProfile.phone ? `Pedidos: ${companyProfile.phone}` : companyProfile.companyName}</span>
-                    <span style={{ opacity: 0.75 }}>Valores válidos por {b.validityDays} dias</span>
+                    <span style={{ opacity: 0.75 }}>Obrigado pela preferência!</span>
                   </div>
                   <div style={{ height: 5, background: RED }} />
                 </div>
@@ -6373,7 +6372,7 @@ ${itemRows}
                 </AnimatePresence>
               </div>
               
-              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.07</span>
+              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.08</span>
             </div>
           </motion.div>
         )}
@@ -6462,7 +6461,8 @@ ${itemRows}
             </button>
             <span className="text-xs text-zinc-500">{quoteViewer.kind === 'draft' ? 'Prévia — ainda não salvo' : 'Orçamento salvo'}</span>
           </div>
-          <div className="flex-1 overflow-auto overscroll-contain px-2">
+          <div className="flex-1 overflow-auto overscroll-contain px-2 flex flex-col">
+            <div className="my-auto">
             <img
               src={quoteViewer.src}
               alt="Orçamento"
@@ -6471,6 +6471,7 @@ ${itemRows}
               className="h-auto rounded-lg bg-white"
             />
             <p className="text-center text-[11px] text-zinc-500 py-2">Toque na imagem pra {quoteZoom ? 'diminuir' : 'ampliar'}</p>
+            </div>
           </div>
           <div className="shrink-0 p-3 grid gap-2 bg-black border-t border-neutral-900" style={{ gridTemplateColumns: quoteViewer.kind === 'draft' ? '1fr 1fr' : '1fr' }}>
             <button
