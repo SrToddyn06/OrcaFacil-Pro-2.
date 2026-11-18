@@ -44,6 +44,7 @@ import {
   calculateTablePrice,
   calculateParsedItemValues
 } from '../utils/whatsappOrderParser';
+import { saveAndShareTextFile, savePdfDoc } from '../utils/nativeFile';
 import { decodeOrderWithAI, AIKeyMissingError, getGeminiKey, setGeminiKey } from '../utils/aiOrderDecoder';
 
 // Helper to format Brazilian CPF or CNPJ
@@ -2952,7 +2953,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   };
 
   // Export Romaneio de Pranchas em PDF com Extremo Destaque para Metragem e Valor Total
-  const handleExportPranchasPDF = () => {
+  const handleExportPranchasPDF = async () => {
     try {
       const curTh = parseFloat(blockCalcThickness) || 0;
       const curWd = parseFloat(blockCalcWidth) || 0;
@@ -3182,8 +3183,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.text('De Acordo do Comprador / Cliente', 157.5, y + 4, { align: 'center' });
 
       const fileName = `Orcamento_Romaneio_Pranchas_${docNumber}.pdf`;
-      doc.save(fileName);
-      triggerNotification('📄 Orçamento de Pranchas em PDF baixado com sucesso!');
+      const saved = await savePdfDoc(doc, fileName);
+      triggerNotification(saved.ok ? `📄 PDF salvo: ${saved.where}` : 'PDF não foi salvo (compartilhamento cancelado).');
       onAddLog(`PDF gerado: ${fileName} com ${grandTotalPcs} peças e ${grandTotalM3.toFixed(3)} m³.`);
     } catch (err) {
       console.error('Erro ao gerar PDF de pranchas:', err);
@@ -3192,7 +3193,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   };
 
   // Export Cubagem de Toras (Huber) em PDF no Formato Oficial de Orçamento Comercial
-  const handleExportTorasPDF = () => {
+  const handleExportTorasPDF = async () => {
     try {
       const d = parseFloat(calcDiameter) || 0;
       const l = parseFloat(calcLength) || 0;
@@ -3418,8 +3419,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.text('De Acordo do Comprador / Cliente', 157.5, y + 4, { align: 'center' });
 
       const fileName = `Orcamento_Cubagem_Toras_${docNumber}.pdf`;
-      doc.save(fileName);
-      triggerNotification('📄 Orçamento de Cubagem em PDF baixado com sucesso!');
+      const saved = await savePdfDoc(doc, fileName);
+      triggerNotification(saved.ok ? `📄 PDF salvo: ${saved.where}` : 'PDF não foi salvo (compartilhamento cancelado).');
       onAddLog(`Orçamento de cubagem gerado: ${fileName} com ${grandTotalToras} toras e ${grandTotalM3.toFixed(3)} m³.`);
     } catch (err) {
       console.error('Erro ao gerar PDF de toras:', err);
@@ -5644,6 +5645,18 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8;' });
     const fileName = `orcamento_${viewingBudget.number.replace(/\s+/g, '_')}.html`;
     const file = new File([blob], fileName, { type: 'text/html' });
+
+    // No APK o download por link não funciona: salva pelo Filesystem e abre o compartilhar
+    if (Capacitor.isNativePlatform()) {
+      const saved = await saveAndShareTextFile(fileName, htmlContent, 'text/html;charset=utf-8', `Orçamento ${viewingBudget.number}`);
+      if (saved.ok) {
+        setPdfDownloaded(true);
+        triggerNotification(`📄 Orçamento salvo: ${saved.where}`);
+      } else {
+        triggerNotification('Exportação cancelada: o arquivo não foi salvo.');
+      }
+      return;
+    }
 
     let shared = false;
     try {
@@ -13320,16 +13333,14 @@ ${itemRows}
                         ].filter(Boolean).join('\n');
                         copyToClipboard(lines);
                         const thermalHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Cupom 80mm ${viewingBudget.number}</title><style>@page{margin:2mm;size:80mm auto;}body{font-family:monospace;font-size:11px;width:72mm;margin:0 auto;padding:4mm;color:#000;}pre{white-space:pre-wrap;margin:0;}</style></head><body><pre>${lines}</pre><script>window.onload=function(){window.print();}</script></body></html>`;
-                        const blob = new Blob([thermalHtml], { type: 'text/html;charset=utf-8;' });
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.download = `cupom_80mm_${viewingBudget.number.replace(/\s+/g, '_')}.html`;
-                        document.body.appendChild(a);
-                        a.click();
-                        document.body.removeChild(a);
-                        setTimeout(() => URL.revokeObjectURL(url), 1000);
-                        triggerNotification('🧾 Cupom 80mm copiado e baixado para impressão!');
+                        saveAndShareTextFile(
+                          `cupom_80mm_${viewingBudget.number.replace(/\s+/g, '_')}.html`,
+                          thermalHtml,
+                          'text/html;charset=utf-8',
+                          `Cupom ${viewingBudget.number}`
+                        ).then(saved => {
+                          triggerNotification(saved.ok ? `🧾 Cupom copiado e salvo: ${saved.where}` : '🧾 Cupom copiado (arquivo não salvo).');
+                        });
                       }}
                       className="col-span-2 sm:col-span-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 px-3 py-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 border border-amber-500/35"
                       title="Gerar Cupom Térmico 80mm para impressora de balcão"
@@ -13816,6 +13827,12 @@ ${itemRows}
                       const blob = new Blob([html], { type: 'text/html;charset=utf-8;' });
                       const fileName = `Rascunho_Medidas_${Date.now()}.html`;
                       const file = new File([blob], fileName, { type: 'text/html' });
+
+                      if (Capacitor.isNativePlatform()) {
+                        const saved = await saveAndShareTextFile(fileName, html, 'text/html;charset=utf-8', 'Prévia de orçamento');
+                        triggerNotification(saved.ok ? `📄 Rascunho salvo: ${saved.where}` : 'Exportação cancelada.');
+                        return;
+                      }
 
                       let shared = false;
                       try {

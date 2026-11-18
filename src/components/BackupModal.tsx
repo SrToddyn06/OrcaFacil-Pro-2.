@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
+import { saveAndShareTextFile, copyTextSafe } from '../utils/nativeFile';
 import { motion, AnimatePresence } from 'motion/react';
 import { 
   Download, 
@@ -256,7 +257,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   }, [fileContent, pastedContent]);
 
   // Download Backup File Completo
-  const handleDownloadFullBackup = () => {
+  const handleDownloadFullBackup = async () => {
     try {
       const data: BackupData = {
         version: '1.0.4',
@@ -281,21 +282,14 @@ export const BackupModal: React.FC<BackupModalProps> = ({
         companyProfile
       };
       const jsonStr = JSON.stringify(data, null, 2);
-      const blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
-      const url = URL.createObjectURL(blob);
-      
       const dateStr = new Date().toISOString().split('T')[0];
       const filename = `backup_orcafacil_completo_${dateStr}.json`;
-
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-
-      onNotify(`✓ Backup completo baixado: "${filename}"`);
+      const r = await saveAndShareTextFile(filename, jsonStr, 'application/json;charset=utf-8', 'Backup completo do OrçaFácil');
+      if (!r.ok) {
+        onNotify('Backup cancelado: o arquivo não foi salvo.');
+        return;
+      }
+      onNotify(`✓ Backup salvo: ${r.where}`);
     } catch (err) {
       console.error(err);
       onNotify('Erro ao gerar arquivo de backup completo.');
@@ -303,10 +297,12 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   };
 
   // Download Itens CSV
-  const handleDownloadItemsCSV = () => {
+  const handleDownloadItemsCSV = async () => {
     try {
-      const filename = downloadProductsCSV(products);
-      onNotify(`✓ Lista de ${products.length} itens baixada em Excel (.CSV): "${filename}"`);
+      const res = await downloadProductsCSV(products);
+      if (!res.ok) { onNotify('Exportação cancelada: o arquivo não foi salvo.'); return; }
+      const filename = res.where;
+      onNotify(`✓ ${products.length} itens exportados em CSV: ${filename}`);
     } catch (err) {
       console.error(err);
       onNotify('Erro ao exportar itens para CSV.');
@@ -314,10 +310,12 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   };
 
   // Download Itens JSON
-  const handleDownloadItemsJSON = () => {
+  const handleDownloadItemsJSON = async () => {
     try {
-      const filename = downloadProductsJSON(products);
-      onNotify(`✓ Catálogo de ${products.length} itens baixado em JSON: "${filename}"`);
+      const res = await downloadProductsJSON(products);
+      if (!res.ok) { onNotify('Exportação cancelada: o arquivo não foi salvo.'); return; }
+      const filename = res.where;
+      onNotify(`✓ ${products.length} itens exportados em JSON: ${filename}`);
     } catch (err) {
       console.error(err);
       onNotify('Erro ao exportar itens para JSON.');
@@ -325,10 +323,11 @@ export const BackupModal: React.FC<BackupModalProps> = ({
   };
 
   // Copiar itens para Área de Transferência
-  const handleCopyItems = (format: 'json' | 'csv') => {
+  const handleCopyItems = async (format: 'json' | 'csv') => {
     try {
       const content = format === 'csv' ? exportProductsToCSV(products) : exportProductsToJSON(products);
-      navigator.clipboard.writeText(content);
+      const copied = await copyTextSafe(content);
+      if (!copied) throw new Error('clipboard');
       setCopySuccess(true);
       setTimeout(() => setCopySuccess(false), 2500);
       onNotify(`✓ ${format.toUpperCase()} dos itens copiado para a área de transferência!`);
@@ -815,7 +814,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                 <input
                   type="file"
                   ref={fileInputRef}
-                  accept=".csv,.json,.txt,.tsv,text/csv,application/json,text/plain"
+                  accept="*/*"
                   onChange={handleFileChange}
                   className="hidden"
                 />

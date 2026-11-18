@@ -1,3 +1,4 @@
+import { saveAndShareTextFile, SaveFileResult } from './nativeFile';
 import { Product, UnitType } from '../types';
 
 /**
@@ -73,25 +74,14 @@ export function exportProductsToCSV(products: Product[]): string {
 }
 
 /**
- * Baixa diretamente o arquivo CSV no navegador
+ * Exporta o CSV (no APK: salva em Documentos/OrcaFacil e abre o compartilhar)
  */
-export function downloadProductsCSV(products: Product[], customFilename?: string): string {
+export async function downloadProductsCSV(products: Product[], customFilename?: string): Promise<SaveFileResult & { filename: string }> {
   const csvContent = exportProductsToCSV(products);
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  
   const dateStr = new Date().toISOString().split('T')[0];
   const filename = customFilename || `catalogo_madeiras_itens_${dateStr}.csv`;
-  
-  const link = document.createElement('a');
-  link.href = url;
-  link.setAttribute('download', filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-
-  return filename;
+  const r = await saveAndShareTextFile(filename, csvContent, 'text/csv;charset=utf-8', 'Catálogo de madeiras (CSV)');
+  return { ...r, filename };
 }
 
 /**
@@ -110,25 +100,14 @@ export function exportProductsToJSON(products: Product[]): string {
 }
 
 /**
- * Baixa arquivo JSON de produtos
+ * Exporta o JSON de produtos (no APK: salva em Documentos/OrcaFacil e abre o compartilhar)
  */
-export function downloadProductsJSON(products: Product[], customFilename?: string): string {
+export async function downloadProductsJSON(products: Product[], customFilename?: string): Promise<SaveFileResult & { filename: string }> {
   const jsonContent = exportProductsToJSON(products);
-  const blob = new Blob([jsonContent], { type: 'application/json;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-
   const dateStr = new Date().toISOString().split('T')[0];
   const filename = customFilename || `materiais_cadastrados_${dateStr}.json`;
-
-  const link = document.createElement('a');
-  link.href = url;
-  link.setAttribute('download', filename);
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-
-  return filename;
+  const r = await saveAndShareTextFile(filename, jsonContent, 'application/json;charset=utf-8', 'Materiais cadastrados (JSON)');
+  return { ...r, filename };
 }
 
 /**
