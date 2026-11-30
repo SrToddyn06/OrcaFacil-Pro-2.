@@ -112,6 +112,13 @@ body {
 [class*="bg-gradient-to-"][class*="from-amber"] * {
   color: #f4f4f5;
 }
+/* ...menos dentro de botões claros (senão fica branco no branco) */
+[class*="bg-gradient-to-"][class*="from-amber"] .bg-zinc-100,
+[class*="bg-gradient-to-"][class*="from-amber"] .bg-zinc-100 *,
+[class*="bg-gradient-to-"][class*="from-amber"] .bg-white,
+[class*="bg-gradient-to-"][class*="from-amber"] .bg-white * {
+  color: #0a0a0a;
+}
 
 button, input, select, textarea {
   font-family: inherit;

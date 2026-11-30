@@ -24,6 +24,7 @@ import {
   FileText
 } from 'lucide-react';
 import { Budget, Client, YardBatch, WoodInventoryItem } from '../types';
+import { useBackHandler } from '../utils/backStack';
 
 interface CompleteModeModuleProps {
   budgets: Budget[];
@@ -201,6 +202,9 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
 
   // Modal para adicionar novo lote
   const [showNewBatchModal, setShowNewBatchModal] = useState(false);
+  useBackHandler(showNewBatchModal, () => setShowNewBatchModal(false));
+  useBackHandler(showNewInvForm, () => setShowNewInvForm(false));
+  useBackHandler(activeSubTab !== 'dashboard', () => setActiveSubTab('dashboard'));
   const [newBatch, setNewBatch] = useState<Partial<YardBatch>>({
     batchNumber: '',
     entryDate: new Date().toLocaleDateString('pt-BR'),
@@ -409,7 +413,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
               </div>
               <div className="mt-2">
                 <span className="text-2xl sm:text-3xl font-black font-mono text-emerald-400 block tracking-tight">
-                  R$ {totalFaturado.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  R$ {totalFaturado.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
                 <span className="text-[11px] text-zinc-400 font-medium block mt-1">
                   {budgets.filter(b => b.status === 'Vendido').length} orçamentos concluídos
@@ -427,7 +431,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
               </div>
               <div className="mt-2">
                 <span className="text-2xl sm:text-3xl font-black font-mono text-amber-400 block tracking-tight">
-                  R$ {totalEmNegociacao.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  R$ {totalEmNegociacao.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
                 <span className="text-[11px] text-zinc-400 font-medium block mt-1">
                   Propostas ativas aguardando resposta
@@ -463,7 +467,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
               </div>
               <div className="mt-2">
                 <span className="text-2xl sm:text-3xl font-black font-mono text-blue-300 block tracking-tight">
-                  R$ {totalPatrimonioEstoque.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                  R$ {totalPatrimonioEstoque.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
                 <span className="text-[11px] text-zinc-400 font-medium block mt-1">
                   {totalEstoqueM3.toFixed(2)} m³ de madeira serrada estocada
@@ -491,31 +495,31 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <div className="flex justify-between items-center py-1 border-b border-neutral-900">
                     <span className="text-zinc-300 font-bold">(+) Receita Bruta de Vendas</span>
                     <span className="text-emerald-400 font-black">
-                      R$ {totalFaturado.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      R$ {totalFaturado.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="flex justify-between items-center py-1 border-b border-neutral-900">
                     <span className="text-zinc-400 font-medium">(-) Impostos s/ Faturamento (Simples ~6%)</span>
                     <span className="text-rose-400 font-bold">
-                      - R$ {(totalFaturado * 0.06).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      - R$ {(totalFaturado * 0.06).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="flex justify-between items-center py-1 border-b border-neutral-900">
                     <span className="text-zinc-400 font-medium">(-) Custo da Madeira Serrada (~45%)</span>
                     <span className="text-rose-400 font-bold">
-                      - R$ {(totalFaturado * 0.45).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      - R$ {(totalFaturado * 0.45).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="flex justify-between items-center py-1 border-b border-neutral-900">
                     <span className="text-zinc-400 font-medium">(-) Custos Operacionais & Serragem (~18%)</span>
                     <span className="text-rose-400 font-bold">
-                      - R$ {(totalFaturado * 0.18).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      - R$ {(totalFaturado * 0.18).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
                   <div className="flex justify-between items-center pt-2 text-sm bg-neutral-900/60 p-3 rounded-xl border border-neutral-800">
                     <span className="text-emerald-300 font-black uppercase">(=) Margem Operacional Líquida</span>
                     <span className="text-emerald-400 font-black">
-                      R$ {(totalFaturado * 0.31).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} (31%)
+                      R$ {(totalFaturado * 0.31).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (31%)
                     </span>
                   </div>
                 </div>
@@ -851,7 +855,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                       {batch.grossVolumeM3.toFixed(2)} m³
                     </span>
                     <span className="text-[11px] text-zinc-400 block font-mono">
-                      R$ {batch.totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} (@ R$ {batch.costPerM3}/m³)
+                      R$ {batch.totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (@ R$ {batch.costPerM3}/m³)
                     </span>
                   </div>
 
@@ -1160,7 +1164,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                         {item.volumeM3.toFixed(2)} m³
                       </span>
                       <span className="text-[11px] text-zinc-400 block font-mono">
-                        R$ {(item.volumeM3 * item.averagePricePerM3).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        R$ {(item.volumeM3 * item.averagePricePerM3).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </span>
                     </div>
 

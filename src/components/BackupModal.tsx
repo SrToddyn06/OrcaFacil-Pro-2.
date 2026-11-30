@@ -905,7 +905,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({
                               <strong className="text-amber-400">[{p.code}]</strong> {p.name}
                             </span>
                             <span className="text-emerald-400 font-bold shrink-0">
-                              R$ {p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/{p.unit}
+                              R$ {p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/{p.unit}
                             </span>
                           </div>
                         ))}

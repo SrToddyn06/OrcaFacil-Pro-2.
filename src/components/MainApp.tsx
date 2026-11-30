@@ -1,5 +1,7 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { localDateISO } from '../utils/localDate';
+import { runTopBackHandler } from '../utils/backStack';
 import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import { motion, AnimatePresence } from 'motion/react';
@@ -753,7 +755,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   const [showDraftPdf, setShowDraftPdf] = useState(false);
   const [generatedImg, setGeneratedImg] = useState<string | null>(null);
   // Imagem do orçamento aberta em tela cheia (pra mostrar ao cliente)
-  const [quoteViewer, setQuoteViewer] = useState<{ src: string; kind: 'draft' | 'saved'; fileName: string } | null>(null);
+  const [quoteViewer, setQuoteViewer] = useState<{ src: string; kind: 'draft' | 'saved' | 'cubagem'; fileName: string; cubKind?: 'toras' | 'pranchas' } | null>(null);
   const [quoteZoom, setQuoteZoom] = useState(false);
   const [isGeneratingImg, setIsGeneratingImg] = useState(false);
 
@@ -907,6 +909,23 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   const [attachBudgetId, setAttachBudgetId] = useState<string>('existing_active');
   const [attachNewClientName, setAttachNewClientName] = useState<string>('');
   const [attachNewClientPhone, setAttachNewClientPhone] = useState<string>('');
+
+  // Cubagem (toras / pranchas-blocos): como cobra, prévia pro cliente e "embutir em orçamento"
+  const [cubOpType, setCubOpType] = useState<Record<'toras' | 'pranchas', 'venda_madeira' | 'servico_corte'>>(() => {
+    const def = { toras: 'servico_corte', pranchas: 'venda_madeira' } as Record<'toras' | 'pranchas', 'venda_madeira' | 'servico_corte'>;
+    try {
+      const s = window.localStorage.getItem('orcafacil_cub_optype');
+      return s ? { ...def, ...JSON.parse(s) } : def;
+    } catch { return def; }
+  });
+  useEffect(() => {
+    try { window.localStorage.setItem('orcafacil_cub_optype', JSON.stringify(cubOpType)); } catch { /* sem espaço */ }
+  }, [cubOpType]);
+  const [cubPreview, setCubPreview] = useState<Budget | null>(null);
+  const [cubEmbedKind, setCubEmbedKind] = useState<'toras' | 'pranchas' | null>(null);
+  const [cubEmbedSearch, setCubEmbedSearch] = useState<string>('');
+  const [cubEmbedTarget, setCubEmbedTarget] = useState<string>(''); // 'cesta' | 'novo' | id do orçamento
+  const [cubPreferredBudgetId, setCubPreferredBudgetId] = useState<string>(''); // veio do botão "toras" de um orçamento salvo
 
   const [txtInput, setTxtInput] = useState<string>(SAMPLE_TXT_FILES.mergeUpdate);
   const [importReport, setImportReport] = useState<TableUpdateResult | null>(null);
@@ -1184,80 +1203,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     }
   };
 
-  // Simulated Phone Native Navigation States
-  const [navHistory, setNavHistory] = useState<{
-    activeTab: string;
-    isCreatingBudget: boolean;
-    bWizardStep: number;
-    viewingBudget: Budget | null;
-    showPdf: boolean;
-    isAddingClient: boolean;
-    selectedClient: Client | null;
-    showAdmin: boolean;
-  }[]>([]);
-
-  // Track state transitions automatically as a passive history logger
-  useEffect(() => {
-    const currentConfig = {
-      activeTab,
-      isCreatingBudget,
-      bWizardStep,
-      viewingBudget,
-      showPdf,
-      isAddingClient,
-      selectedClient,
-      showAdmin
-    };
-
-    setNavHistory(prev => {
-      if (prev.length === 0) {
-        return [currentConfig];
-      }
-      const last = prev[prev.length - 1];
-      const hasChanged = 
-        last.activeTab !== currentConfig.activeTab ||
-        last.isCreatingBudget !== currentConfig.isCreatingBudget ||
-        last.bWizardStep !== currentConfig.bWizardStep ||
-        (last.viewingBudget?.id !== currentConfig.viewingBudget?.id) ||
-        last.showPdf !== currentConfig.showPdf ||
-        last.isAddingClient !== currentConfig.isAddingClient ||
-        (last.selectedClient?.id !== currentConfig.selectedClient?.id) ||
-        last.showAdmin !== currentConfig.showAdmin;
-
-      if (hasChanged) {
-        return [...prev.slice(-40), currentConfig];
-      }
-      return prev;
-    });
-  }, [activeTab, isCreatingBudget, bWizardStep, viewingBudget, showPdf, isAddingClient, selectedClient, showAdmin]);
-
   // Native Hardware Buttons Integration Engine
-  // Ref to always hold the freshest reference to handleNativeBack
+  // Ref sempre com a versão mais nova do handleNativeBack (atualizada a cada render — antes
+  // ficava presa numa lista de dependências incompleta e o voltar agia com estado velho)
   const nativeBackRef = useRef<() => void>(() => {});
-  
-  useEffect(() => {
-    nativeBackRef.current = handleNativeBack;
-  }, [
-    activeTab,
-    isCreatingBudget,
-    bWizardStep,
-    viewingBudget,
-    showPdf,
-    isAddingClient,
-    selectedClient,
-    showAdmin,
-    editingProduct,
-    productToDelete,
-    showSyncInfoModal,
-    showDeleteConfirm,
-    showDraftPdf,
-    showImportSuccess,
-    showWhatsappImporter,
-    showQuickGuide,
-    navHistory,
-    quoteViewer,
-    generatedImg
-  ]);
+  const lastBackPressRef = useRef<number>(0);
 
   // Bind real device system environment listeners ONCE on app mount
   useEffect(() => {
@@ -1318,127 +1268,85 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     };
   }, []);
 
-  // Unified controller for native-like keys
+  // Botão voltar do celular: fecha só a camada de cima (janela > tela > aba). Nunca reabre nada.
   const handleNativeBack = () => {
-    // 1. Prioritize overlays and modal dialogs first (close them without changing state or losing work)
-    if (quoteViewer) {
-      setQuoteViewer(null);
-      return;
-    }
-    if (generatedImg) {
-      setGeneratedImg(null);
-      return;
-    }
-    if (showPdf) {
-      setShowPdf(false);
-      onAddLog('Navegação física: Fechou visualizador PDF.');
-      triggerNotification("PDF fechado");
-      return;
-    }
-    if (showDraftPdf) {
-      setShowDraftPdf(false);
-      onAddLog('Navegação física: Fechou rascunho de PDF.');
-      return;
-    }
-    if (productToDelete) {
-      setProductToDelete(null);
-      onAddLog('Navegação física: Cancelou exclusão de produto.');
-      return;
-    }
-    if (editingProduct) {
-      setEditingProduct(null);
-      onAddLog('Navegação física: Cancelou edição de produto.');
-      return;
-    }
-    if (showDeleteConfirm) {
-      setShowDeleteConfirm(false);
-      onAddLog('Navegação física: Fechou confirmação de exclusão.');
-      return;
-    }
-    if (showSyncInfoModal) {
-      setShowSyncInfoModal(false);
-      onAddLog('Navegação física: Fechou info de sincronização.');
-      return;
-    }
-    if (showWhatsappImporter) {
-      setShowWhatsappImporter(false);
-      onAddLog('Navegação física: Fechou importador do WhatsApp.');
-      return;
-    }
-    if (showImportSuccess) {
-      setShowImportSuccess(false);
-      onAddLog('Navegação física: Fechou sucesso de importação.');
-      return;
-    }
-    if (showQuickGuide) {
-      setShowQuickGuide(false);
-      onAddLog('Navegação física: Fechou guia de ajuda rápido.');
-      return;
+    // 1. Janelinhas de componentes filhos (ex.: modais do Modo Completo)
+    if (runTopBackHandler()) return;
+
+    // 2. Janelas e sobreposições, da mais de cima pra mais de baixo
+    const layers: [boolean, () => void][] = [
+      [!!cubEmbedKind, () => setCubEmbedKind(null)],
+      [!!quoteViewer, () => setQuoteViewer(null)],
+      [!!generatedImg, () => setGeneratedImg(null)],
+      [showSignatureModal, () => setShowSignatureModal(false)],
+      [showBackupModal, () => setShowBackupModal(false)],
+      [showModeModal, () => setShowModeModal(false)],
+      [!!budgetToDeleteId, () => setBudgetToDeleteId(null)],
+      [!!clientToDelete, () => setClientToDelete(null)],
+      [!!productToDelete, () => setProductToDelete(null)],
+      [showDeleteConfirm, () => setShowDeleteConfirm(false)],
+      [!!editingProduct, () => setEditingProduct(null)],
+      [showAttachWoodModal, () => setShowAttachWoodModal(false)],
+      [showTorasQuoteModal, () => setShowTorasQuoteModal(false)],
+      [showPranchasQuoteModal, () => setShowPranchasQuoteModal(false)],
+      [showPdf, () => setShowPdf(false)],
+      [showDraftPdf, () => setShowDraftPdf(false)],
+      [showSyncInfoModal, () => setShowSyncInfoModal(false)],
+      [showImportSuccess, () => setShowImportSuccess(false)],
+      [showWhatsappImporter, () => setShowWhatsappImporter(false)],
+      [showQuickGuide, () => setShowQuickGuide(false)],
+      [showQuickClientAdd, () => setShowQuickClientAdd(false)],
+      [showBasketDrawer, () => setShowBasketDrawer(false)],
+      [editingBasketItemIdx !== null, () => setEditingBasketItemIdx(null)],
+      [showCustomItemStep1, () => setShowCustomItemStep1(false)],
+      [!!expandedCatalogId, () => setExpandedCatalogId(null)],
+      [showAdmin, () => setShowAdmin(false)],
+    ];
+    for (const [open, close] of layers) {
+      if (open) { close(); return; }
     }
 
-    // 2. Client & Budget Detail screens
+    // 3. Telas
     if (viewingBudget) {
       setViewingBudget(null);
-      onAddLog('Navegação física: Voltou dos detalhes do orçamento.');
       return;
     }
     if (isCreatingBudget) {
       if (bWizardStep > 1) {
         setBWizardStep(bWizardStep - 1);
-        onAddLog(`Navegação física: Recuou faturamento para etapa ${bWizardStep - 1}.`);
-      } else {
-        setIsCreatingBudget(false);
-        onAddLog('Navegação física: Cancelou fluxo de faturamento.');
+        return;
       }
+      if (bItems.length > 0 && !window.confirm('Sair do orçamento? O que não foi salvo será perdido.')) return;
+      setIsCreatingBudget(false);
+      setEditingBudgetId(null);
+      setBItems([]);
       return;
     }
     if (isAddingClient) {
       setIsAddingClient(false);
-      onAddLog('Navegação física: Cancelou cadastro de cliente.');
       return;
     }
     if (selectedClient) {
       setSelectedClient(null);
-      onAddLog('Navegação física: Fechou detalhes do cliente.');
-      return;
-    }
-    if (showAdmin) {
-      setShowAdmin(false);
-      onAddLog('Navegação física: Fechou painel de configurações.');
       return;
     }
 
-    // 3. Rollback navigation history
-    if (navHistory.length > 1) {
-      const prevStates = [...navHistory];
-      prevStates.pop(); // discard current state
-      const targetState = prevStates.pop(); // fetch prior state to reinforce
-
-      if (targetState) {
-        setActiveTab(targetState.activeTab);
-        setIsCreatingBudget(targetState.isCreatingBudget);
-        setBWizardStep(targetState.bWizardStep);
-        setViewingBudget(targetState.viewingBudget);
-        setShowPdf(targetState.showPdf);
-        setIsAddingClient(targetState.isAddingClient);
-        setSelectedClient(targetState.selectedClient);
-        setShowAdmin(targetState.showAdmin);
-
-        setNavHistory(prevStates);
-        onAddLog(`Navegação física: Voltou para tela anterior (${targetState.activeTab}).`);
-        triggerNotification(`Retornou para: ${targetState.activeTab}`);
-        return;
-      }
-    }
-
-    // 4. Default fallback: back to main dashboard
+    // 4. Abas: qualquer aba volta pro Início
     if (activeTab !== 'dashboard') {
       setActiveTab('dashboard');
-      onAddLog('Navegação física: Retornou ao Painel Inicial.');
-    } else {
-      triggerNotification("Início do sistema");
+      return;
     }
+
+    // 5. No Início: dois toques pra sair
+    const now = Date.now();
+    if (now - lastBackPressRef.current < 2000) {
+      if (Capacitor.isNativePlatform()) App.exitApp();
+      return;
+    }
+    lastBackPressRef.current = now;
+    triggerNotification('Toque voltar de novo para sair');
   };
+  nativeBackRef.current = handleNativeBack;
 
   const handleNativeHome = () => {
     setActiveTab('dashboard');
@@ -1585,6 +1493,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   };
 
   const clearCalcHistory = () => {
+    if (calcHistory.length > 0 && !window.confirm(`Apagar as ${calcHistory.length} tora(s) do romaneio?`)) return;
     setCalcHistory([]);
     onAddLog('Histórico de m³ foi totalmente excluído.');
     triggerNotification("Histórico de m³ excluído!");
@@ -2612,6 +2521,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   };
 
   const clearBlockHistory = () => {
+    if (blockCalcHistory.length > 0 && !window.confirm(`Apagar os ${blockCalcHistory.length} lote(s) do romaneio?`)) return;
     setBlockCalcHistory([]);
     triggerNotification('Romaneio de pranchas e blocos limpo!');
   };
@@ -2769,8 +2679,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         : `Madeira em Tora Roliça Huber: Ø ${d}cm x ${l}m`;
       
       const prodDesc = isCut
-        ? `Desdobro e serragem de toras no m³ trazidas pelo cliente. Volume: ${vol.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/m³`
-        : `Madeira em tora cubada pela fórmula de Huber. Volume: ${vol.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/m³`;
+        ? `Desdobro e serragem de toras no m³ trazidas pelo cliente. Volume: ${vol.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`
+        : `Madeira em tora cubada pela fórmula de Huber. Volume: ${vol.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`;
 
       const prodObj: Product = {
         id: 'prod_tora_' + Date.now(),
@@ -2848,7 +2758,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         name: prodName,
         price: attachPriceM3,
         unit: 'M3_BLOCO',
-        description: `${q} pçs (${th}x${wd}cm x ${len}m) = ${volTotal.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/m³`
+        description: `${q} pçs (${th}x${wd}cm x ${len}m) = ${volTotal.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`
       };
 
       newItems.push({
@@ -3090,12 +3000,12 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.setTextColor(4, 120, 87);
       doc.setFontSize(18);
       doc.setFont('helvetica', 'bold');
-      doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 112, 69);
+      doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 112, 69);
 
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(5, 150, 105);
-      doc.text(`Preço base de corte: R$ ${blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / m³`, 112, 75);
+      doc.text(`Preço base de corte: R$ ${blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / m³`, 112, 75);
 
       // Table Header
       let y = 84;
@@ -3145,11 +3055,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
 
         doc.setTextColor(71, 85, 105);
         doc.setFont('helvetica', 'normal');
-        doc.text(`R$ ${it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 152, y + 4.8);
+        doc.text(`R$ ${it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 152, y + 4.8);
 
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(4, 120, 87);
-        doc.text(`R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 175, y + 4.8);
+        doc.text(`R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 175, y + 4.8);
 
         y += 7;
       });
@@ -3168,7 +3078,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.text(`${grandTotalPcs} peças`, 105, y + 6);
       doc.text(`${grandTotalM3.toFixed(3)} m³`, 125, y + 6);
       doc.setTextColor(4, 120, 87);
-      doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 175, y + 6);
+      doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 175, y + 6);
 
       // Rodapé Comercial e Assinaturas
       y += 18;
@@ -3326,12 +3236,12 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.setTextColor(4, 120, 87);
       doc.setFontSize(18);
       doc.setFont('helvetica', 'bold');
-      doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 112, 69);
+      doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 112, 69);
 
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(5, 150, 105);
-      doc.text(`Preço base da tora: R$ ${calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / m³`, 112, 75);
+      doc.text(`Preço base da tora: R$ ${calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / m³`, 112, 75);
 
       // Table Header
       let y = 84;
@@ -3381,11 +3291,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
 
         doc.setTextColor(71, 85, 105);
         doc.setFont('helvetica', 'normal');
-        doc.text(`R$ ${it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 152, y + 4.8);
+        doc.text(`R$ ${it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 152, y + 4.8);
 
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(4, 120, 87);
-        doc.text(`R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 175, y + 4.8);
+        doc.text(`R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 175, y + 4.8);
 
         y += 7;
       });
@@ -3404,7 +3314,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.text(`${grandTotalToras} tora(s)`, 98, y + 6);
       doc.text(`${grandTotalM3.toFixed(3)} m³`, 125, y + 6);
       doc.setTextColor(4, 120, 87);
-      doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`, 175, y + 6);
+      doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 175, y + 6);
 
       // Rodapé Comercial e Assinaturas
       y += 18;
@@ -3498,13 +3408,13 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     msg += `*HISTÓRICO DE TORAS CORTADAS:*\n`;
     exportItems.forEach((it, idx) => {
       msg += `*#${idx + 1} Tora Roliça* Ø${it.diameter}cm × ${it.length}m\n`;
-      msg += `   Volume: *${it.volume.toFixed(3)} m³* | Valor: *R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*\n`;
+      msg += `   Volume: *${it.volume.toFixed(3)} m³* | Valor: *R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
     });
     msg += `--------------------------------\n`;
     msg += `🪵 *TOTAL DE TORAS:* ${grandTotalToras} tora(s)\n`;
     msg += `📐 *METRAGEM TOTAL CUBADA:* *${grandTotalM3.toFixed(3)} m³*\n`;
-    msg += `💵 *VALOR TOTAL FINAL:* *R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*\n`;
-    msg += `_Preço base: R$ ${calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/m³_\n`;
+    msg += `💵 *VALOR TOTAL FINAL:* *R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
+    msg += `_Preço base: R$ ${calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³_\n`;
     msg += `_Fórmula Oficial de Huber: V = (π × D² × L) / 40.000._\n`;
 
     copyToClipboard(msg);
@@ -3552,13 +3462,13 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     msg += `*HISTÓRICO DE PRANCHAS / BLOCOS:*\n`;
     exportItems.forEach((it, idx) => {
       msg += `*#${idx + 1} Prancha:* ${it.thickness}cm × ${it.width}cm × ${it.length}m (${it.qty} pçs)\n`;
-      msg += `   Volume: *${it.volumeTotal.toFixed(3)} m³* | Total: *R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*\n`;
+      msg += `   Volume: *${it.volumeTotal.toFixed(3)} m³* | Total: *R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
     });
     msg += `--------------------------------\n`;
     msg += `🪵 *TOTAL DE PEÇAS:* ${grandTotalPcs} peça(s)\n`;
     msg += `📐 *METRAGEM TOTAL CUBADA:* *${grandTotalM3.toFixed(3)} m³*\n`;
-    msg += `💵 *VALOR TOTAL FINAL:* *R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*\n`;
-    msg += `_Preço base: R$ ${blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/m³_\n`;
+    msg += `💵 *VALOR TOTAL FINAL:* *R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
+    msg += `_Preço base: R$ ${blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³_\n`;
     msg += `_Fórmula M³ Bloco: V = (Espessura cm × Largura cm × Comprimento m) / 10.000._\n`;
 
     copyToClipboard(msg);
@@ -3869,7 +3779,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                     </span>
                   </div>
                   <span className="text-xs text-zinc-300 font-medium block mt-1">
-                    Preço base: R$ {blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / m³
+                    Preço base: R$ {blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / m³
                   </span>
                 </div>
                 <div className="mt-3">
@@ -3878,7 +3788,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                   </span>
                   <span className="text-xs text-emerald-300/90 font-mono font-bold block mt-1.5">
                     {totalVol > 0 
-                      ? `R$ ${(unitVol * blockCalcPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} por peça` 
+                      ? `R$ ${(unitVol * blockCalcPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} por peça` 
                       : 'Calculado automaticamente conforme metragem'}
                   </span>
                 </div>
@@ -3909,7 +3819,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-2 gap-3">
             {/* Ação 1: Adicionar ao Romaneio */}
             <button
               type="button"
@@ -3923,17 +3833,6 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
               )}
             </button>
 
-            {/* Ação 2: Embutir no Orçamento do Cliente */}
-            <button
-              type="button"
-              onClick={() => openAttachWoodModal('current_block')}
-              className="bg-neutral-900 hover:bg-neutral-850 text-amber-300 border-2 border-amber-500/60 hover:border-amber-400 font-black py-3.5 px-4 rounded-xl text-xs sm:text-sm uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer select-none shadow-md"
-              title="Vincular e transferir esta prancha direto para o orçamento do cliente"
-            >
-              <Receipt className="w-4 h-4 text-amber-400 stroke-[2.5]" />
-              <span>Embutir no Orçamento</span>
-            </button>
-
             {/* Ação 3: Zerar Medidas */}
             <button
               type="button"
@@ -3943,67 +3842,6 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
             >
               <RotateCcw className="w-4 h-4" />
               <span>Zerar Medidas</span>
-            </button>
-          </div>
-        </div>
-
-        {/* STEP 4: DOCUMENTO COMERCIAL & EXPORTAÇÃO DO ORÇAMENTO (Alinhamento Perfeito) */}
-        <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 space-y-3 shadow-md">
-          <div className="flex items-center justify-between pb-2 border-b border-neutral-850">
-            <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-amber-400" />
-              <span className="text-xs font-black uppercase text-amber-300 tracking-wider">
-                Orçamento Comercial & Exportação
-              </span>
-            </div>
-            <span className="text-[11px] text-zinc-400 font-medium hidden sm:inline-block">
-              Romaneio limpo com histórico, m³ e valor final
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-            {/* 1. Ver Orçamento */}
-            <button
-              type="button"
-              onClick={() => setShowPranchasQuoteModal(true)}
-              className="bg-neutral-900 hover:bg-neutral-850 text-amber-300 border border-amber-600/50 hover:border-amber-400 font-black py-3 px-3 rounded-xl text-xs uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-              title="Visualizar documento oficial de orçamento de pranchas"
-            >
-              <Eye className="w-4 h-4 stroke-[2.5]" />
-              <span>Ver Orçamento</span>
-            </button>
-
-            {/* 2. Baixar PDF */}
-            <button
-              type="button"
-              onClick={handleExportPranchasPDF}
-              className="bg-neutral-900 hover:bg-neutral-850 text-amber-300 border border-amber-600/50 hover:border-amber-400 font-black py-3 px-3 rounded-xl text-xs uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-              title="Baixar documento de orçamento em PDF formatado"
-            >
-              <FileDown className="w-4 h-4 text-amber-400 stroke-[2.5]" />
-              <span>Orçamento (PDF)</span>
-            </button>
-
-            {/* 3. Baixar PNG */}
-            <button
-              type="button"
-              onClick={handleExportPranchasPNG}
-              className="bg-neutral-900 hover:bg-neutral-850 text-emerald-300 border border-emerald-600/50 hover:border-emerald-400 font-black py-3 px-3 rounded-xl text-xs uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-              title="Exportar imagem nítida em PNG do orçamento limpo"
-            >
-              <Share2 className="w-4 h-4 text-emerald-400 stroke-[2.5]" />
-              <span>Orçamento (PNG)</span>
-            </button>
-
-            {/* 4. WhatsApp */}
-            <button
-              type="button"
-              onClick={handleCopyPranchasWhatsApp}
-              className="bg-neutral-900 hover:bg-neutral-850 text-emerald-300 border border-emerald-600/50 hover:border-emerald-400 font-black py-3 px-3 rounded-xl text-xs uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-              title="Copiar orçamento com formatação profissional para o WhatsApp"
-            >
-              <MessageCircle className="w-4 h-4 text-emerald-400 stroke-[2.5]" />
-              <span>WhatsApp</span>
             </button>
           </div>
         </div>
@@ -4046,7 +3884,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                   </div>
                   <div className="flex items-center gap-3">
                     <span className="text-emerald-400 font-black text-sm sm:text-base">
-                      R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                     <button
                       type="button"
@@ -4078,19 +3916,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
             )}
 
             {/* Barra de Ações em Lote do Romaneio */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-amber-900/40">
-              <button
-                type="button"
-                onClick={() => openAttachWoodModal('block_history')}
-                className="sm:col-span-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-neutral-950 font-black py-3.5 px-4 rounded-xl text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 shadow-lg shadow-amber-950/30 active:scale-[0.98]"
-              >
-                <Receipt className="w-4 h-4 stroke-[2.5]" />
-                <span>📥 Transferir Romaneio Completo para o Orçamento</span>
-              </button>
+            <div className="pt-2 border-t border-amber-900/40">
               <button
                 type="button"
                 onClick={clearBlockHistory}
-                className="bg-neutral-900 hover:bg-rose-950/50 hover:text-rose-300 text-zinc-400 hover:border-rose-800/60 border border-neutral-700 font-bold py-3.5 px-3 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                className="w-full bg-neutral-900 hover:bg-rose-950/50 hover:text-rose-300 text-zinc-400 hover:border-rose-800/60 border border-neutral-700 font-bold py-3.5 px-3 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.98]"
                 title="Limpar todos os lotes deste romaneio"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -4099,6 +3929,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
             </div>
           </div>
         )}
+
+        {renderCubagemSendPanel('pranchas')}
       </div>
     );
   };
@@ -5016,6 +4848,306 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     }
   };
 
+  // ===== CUBAGEM → ORÇAMENTO =====
+  // Itens da cubagem no formato da cesta. Usa o romaneio salvo; se estiver vazio, usa a medida que está na tela.
+  // Toras/lotes com a mesma medida e preço viram uma linha só.
+  type CubBasketItem = { product: Product; quantity: number; diameter?: number; thickness?: number; width?: number; length?: number };
+  const buildCubagemItems = (kind: 'toras' | 'pranchas') => {
+    const isCut = cubOpType[kind] === 'servico_corte';
+    const items: CubBasketItem[] = [];
+    let totalM3 = 0;
+    let totalValue = 0;
+    let pieces = 0;
+    let source: 'romaneio' | 'atual' | null = null;
+    const stamp = Date.now().toString(36);
+
+    if (kind === 'toras') {
+      let list = calcHistory.map(h => ({ d: h.diameter, l: h.length, price: h.price, vol: h.volume }));
+      if (list.length > 0) {
+        source = 'romaneio';
+      } else {
+        const d = parseFloat(calcDiameter) || 0;
+        const l = parseFloat(calcLength) || 0;
+        if (d > 0 && l > 0) {
+          list = [{ d, l, price: calcProductPrice, vol: parseCubicMeters(d, l) }];
+          source = 'atual';
+        }
+      }
+      const groups = new Map<string, { d: number; l: number; price: number; vol: number; count: number }>();
+      list.forEach(t => {
+        const k = `${t.d}|${t.l}|${t.price}`;
+        const g = groups.get(k);
+        if (g) { g.vol += t.vol; g.count += 1; } else groups.set(k, { ...t, count: 1 });
+      });
+      Array.from(groups.values()).forEach((g, i) => {
+        const vol = Math.round(g.vol * 1000) / 1000;
+        items.push({
+          product: {
+            id: `cub_tora_${stamp}_${i}`,
+            code: isCut ? 'SRV-TOR' : 'MAD-TOR',
+            name: isCut ? 'Serviço de corte de tora' : 'Tora roliça',
+            price: g.price,
+            unit: 'M3',
+            description: `Cubagem pela fórmula de Huber • R$ ${g.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`
+          },
+          quantity: vol,
+          diameter: g.d,
+          length: g.l
+        });
+        totalM3 += vol;
+        totalValue += vol * g.price;
+        pieces += g.count;
+      });
+    } else {
+      let list = blockCalcHistory.map(b => ({ th: b.thickness, wd: b.width, len: b.length, qty: b.qty, price: b.price }));
+      if (list.length > 0) {
+        source = 'romaneio';
+      } else {
+        const th = parseFloat(blockCalcThickness) || 0;
+        const wd = parseFloat(blockCalcWidth) || 0;
+        const len = parseFloat(blockCalcLength) || 0;
+        const qty = parseInt(blockCalcQty, 10) || 1;
+        if (th > 0 && wd > 0 && len > 0) {
+          list = [{ th, wd, len, qty, price: blockCalcPrice }];
+          source = 'atual';
+        }
+      }
+      const groups = new Map<string, { th: number; wd: number; len: number; qty: number; price: number }>();
+      list.forEach(b => {
+        const k = `${b.th}|${b.wd}|${b.len}|${b.price}`;
+        const g = groups.get(k);
+        if (g) g.qty += b.qty; else groups.set(k, { ...b });
+      });
+      Array.from(groups.values()).forEach((g, i) => {
+        const vol = (g.th * g.wd * g.len) / 10000 * g.qty;
+        items.push({
+          product: {
+            id: `cub_blk_${stamp}_${i}`,
+            code: isCut ? 'SRV-BLK' : 'MAD-BLK',
+            name: isCut ? 'Serviço de desdobro' : 'Prancha / bloco serrado',
+            price: g.price,
+            unit: 'M3_BLOCO',
+            description: `Romaneio no m³ • R$ ${g.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`
+          },
+          quantity: g.qty,
+          thickness: g.th,
+          width: g.wd,
+          length: g.len
+        });
+        totalM3 += vol;
+        totalValue += vol * g.price;
+        pieces += g.qty;
+      });
+    }
+    return { items, totalM3, totalValue, pieces, source };
+  };
+
+  const fmtM3 = (n: number) => n.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+  const fmtBRL = (n: number) => 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  // Orçamento "de rascunho" só com a cubagem (não cadastra nada)
+  const makeCubagemBudget = (kind: 'toras' | 'pranchas'): Budget | null => {
+    const c = buildCubagemItems(kind);
+    if (c.items.length === 0) return null;
+    const items = basketToBudgetItems(c.items);
+    const subtotal = items.reduce((acc, it) => acc + describeBudgetItem(it).total, 0);
+    return {
+      id: 'cubagem',
+      number: nextBudgetNumber(),
+      clientId: '',
+      clientName: '',
+      status: 'Rascunho',
+      date: localDateISO(),
+      validityDays: 10,
+      items,
+      discount: 0,
+      freight: 0,
+      observations: kind === 'toras'
+        ? `Volume total: ${fmtM3(c.totalM3)} m³ (${c.pieces} tora${c.pieces > 1 ? 's' : ''}, fórmula de Huber).`
+        : `Volume total: ${fmtM3(c.totalM3)} m³ (${c.pieces} peça${c.pieces > 1 ? 's' : ''}).`,
+      subtotal,
+      total: subtotal,
+      version: 1,
+      updateHistory: []
+    } as Budget;
+  };
+
+  const cubEmptyMsg = (kind: 'toras' | 'pranchas') => kind === 'toras'
+    ? 'Coloque o diâmetro e o comprimento da tora (ou guarde toras no romaneio).'
+    : 'Coloque espessura, largura e comprimento (ou guarde lotes no romaneio).';
+
+  // Mostra a cubagem em tela cheia, no mesmo modelo do orçamento de material
+  const handleShowCubagemQuote = async (kind: 'toras' | 'pranchas') => {
+    const b = makeCubagemBudget(kind);
+    if (!b) { triggerNotification(cubEmptyMsg(kind)); return; }
+    setIsGeneratingImg(true);
+    try {
+      flushSync(() => setCubPreview(b));
+      const dataUrl = await renderQuotePng('quote-cubagem-card');
+      if (dataUrl) {
+        setQuoteZoom(false);
+        setQuoteViewer({ src: dataUrl, kind: 'cubagem', cubKind: kind, fileName: `Orcamento_${kind === 'toras' ? 'Toras' : 'Pranchas'}_${b.number}.png` });
+      } else {
+        triggerNotification('Não consegui gerar a imagem do orçamento.');
+      }
+    } catch (err) {
+      console.error(err);
+      triggerNotification('Não consegui gerar a imagem do orçamento.');
+    } finally {
+      setIsGeneratingImg(false);
+    }
+  };
+
+  // Texto simples do orçamento (pra mandar como mensagem)
+  const budgetPlainText = (b: Budget): string => {
+    const lines: string[] = [];
+    lines.push(`*${(companyProfile.companyName || 'Orçamento').toUpperCase()}*`);
+    lines.push(`Orçamento ${b.number} — ${b.date.split('-').reverse().join('/')}`);
+    if (b.clientName) lines.push(`Cliente: ${b.clientName}`);
+    lines.push('');
+    b.items.forEach(it => {
+      const d = describeBudgetItem(it);
+      const name = it.productName.replace(/\s*\((pre[çc]o por cm|m³|m3)\)/gi, '');
+      lines.push(`• ${name} — ${d.qty}${d.measures ? ` (${d.measures})` : ''}: ${fmtBRL(d.total)}`);
+    });
+    lines.push('');
+    if (b.observations) lines.push(b.observations);
+    lines.push(`*Total: ${fmtBRL(b.total)}*`);
+    lines.push(`Válido por ${b.validityDays} dias.`);
+    if (companyProfile.phone) lines.push(`Pedidos: ${companyProfile.phone}`);
+    return lines.join('\n');
+  };
+
+  // Abre o compartilhar do celular com texto (WhatsApp etc.)
+  const shareText = async (text: string) => {
+    try {
+      if (Capacitor.isNativePlatform()) {
+        await Share.share({ text, dialogTitle: 'Enviar orçamento' });
+        return;
+      }
+      if (navigator.share) {
+        await navigator.share({ text });
+        return;
+      }
+    } catch { /* fechou a tela */ return; }
+    copyToClipboard(text);
+  };
+
+  const openCubEmbed = (kind: 'toras' | 'pranchas') => {
+    if (buildCubagemItems(kind).items.length === 0) { triggerNotification(cubEmptyMsg(kind)); return; }
+    setCubEmbedSearch('');
+    const pref = cubPreferredBudgetId && budgets.some(b => b.id === cubPreferredBudgetId) ? cubPreferredBudgetId : '';
+    setCubEmbedTarget(pref || (wizardSuspended || isCreatingBudget ? 'cesta' : ''));
+    setCubEmbedKind(kind);
+  };
+
+  const confirmCubEmbed = () => {
+    if (!cubEmbedKind) return;
+    const c = buildCubagemItems(cubEmbedKind);
+    if (c.items.length === 0) { triggerNotification(cubEmptyMsg(cubEmbedKind)); return; }
+    const what = `${c.pieces} ${cubEmbedKind === 'toras' ? (c.pieces > 1 ? 'toras' : 'tora') : (c.pieces > 1 ? 'peças' : 'peça')} (${fmtM3(c.totalM3)} m³)`;
+
+    if (cubEmbedTarget === 'cesta') {
+      setBItems(prev => [...prev, ...c.items]);
+      setWizardSuspended(false);
+      setIsCreatingBudget(true);
+      setViewingBudget(null);
+      setBWizardStep(1);
+      setActiveTab('budgets');
+      triggerNotification(`Cubagem colocada na cesta: ${what}.`);
+    } else if (cubEmbedTarget === 'novo') {
+      startNewBudget();
+      setBItems(c.items);
+      setViewingBudget(null);
+      setBWizardStep(2);
+      setActiveTab('budgets');
+      triggerNotification(`Novo orçamento com ${what}.`);
+    } else {
+      const target = budgets.find(b => b.id === cubEmbedTarget);
+      if (!target) { triggerNotification('Escolha um orçamento da lista.'); return; }
+      const merged = [...target.items, ...basketToBudgetItems(c.items)];
+      const subtotal = merged.reduce((acc, it) => acc + describeBudgetItem(it).total, 0);
+      const disc = Math.min(100, Math.max(0, target.discount || 0));
+      const total = Math.max(0, subtotal * (1 - disc / 100) + (target.freight || 0));
+      const updated: Budget = {
+        ...target,
+        items: merged,
+        subtotal: Math.round(subtotal * 100) / 100,
+        total: Math.round(total * 100) / 100,
+        version: (target.version || 1) + 1,
+        updateHistory: [
+          ...(target.updateHistory || []),
+          { timestamp: new Date().toISOString(), action: 'Cubagem embutida', description: `Adicionado ${what}: ${fmtBRL(c.totalValue)}.` }
+        ]
+      };
+      setBudgets(prev => prev.map(b => b.id === updated.id ? updated : b));
+      setActiveTab('budgets');
+      setViewingBudget(updated);
+      triggerNotification(`Cubagem embutida no ${updated.number}. Novo total: ${fmtBRL(updated.total)}`);
+      onAddLog(`Cubagem embutida no orçamento ${updated.number} (${what}).`);
+    }
+    setCubEmbedKind(null);
+    setQuoteViewer(null);
+    setCubPreferredBudgetId('');
+  };
+
+  // Bloco "Enviar / orçamento" que fica no fim de cada calculadora de cubagem
+  const renderCubagemSendPanel = (kind: 'toras' | 'pranchas') => {
+    const c = buildCubagemItems(kind);
+    const has = c.items.length > 0;
+    const unitWord = kind === 'toras' ? (c.pieces > 1 ? 'toras' : 'tora') : (c.pieces > 1 ? 'peças' : 'peça');
+    return (
+      <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-semibold text-zinc-100">Orçamento dessa cubagem</span>
+          {has && <span className="text-[11px] text-zinc-500">{c.source === 'romaneio' ? 'do romaneio' : 'da medida atual'}</span>}
+        </div>
+
+        <div className="grid grid-cols-2 gap-1 p-1 bg-neutral-900 rounded-xl border border-neutral-800">
+          {(['venda_madeira', 'servico_corte'] as const).map(op => (
+            <button
+              key={op}
+              type="button"
+              onClick={() => setCubOpType(prev => ({ ...prev, [kind]: op }))}
+              className={`py-2 rounded-lg text-xs font-semibold cursor-pointer ${cubOpType[kind] === op ? 'bg-zinc-100 text-neutral-950' : 'text-zinc-400'}`}
+            >
+              {op === 'venda_madeira' ? (kind === 'toras' ? 'Venda de tora' : 'Venda de madeira') : (kind === 'toras' ? 'Serviço de corte' : 'Serviço de desdobro')}
+            </button>
+          ))}
+        </div>
+
+        {has ? (
+          <div className="flex items-end justify-between bg-neutral-900 rounded-xl px-3.5 py-3 border border-neutral-800">
+            <div className="text-xs text-zinc-400 leading-snug">
+              <span className="block text-zinc-200 font-semibold text-sm">{c.pieces} {unitWord}</span>
+              {fmtM3(c.totalM3)} m³
+            </div>
+            <span className="text-xl font-bold text-white">{fmtBRL(c.totalValue)}</span>
+          </div>
+        ) : (
+          <p className="text-xs text-zinc-500">{cubEmptyMsg(kind)}</p>
+        )}
+
+        <button
+          type="button"
+          disabled={!has || isGeneratingImg}
+          onClick={() => handleShowCubagemQuote(kind)}
+          className="w-full bg-zinc-100 text-neutral-950 font-bold py-3.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] disabled:opacity-40"
+        >
+          <Eye className="w-4 h-4" /> {isGeneratingImg ? 'Gerando…' : 'Mostrar orçamento ao cliente'}
+        </button>
+        <button
+          type="button"
+          disabled={!has}
+          onClick={() => openCubEmbed(kind)}
+          className="w-full bg-amber-500 text-white font-bold py-3.5 rounded-xl text-sm flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] disabled:opacity-40"
+        >
+          <Receipt className="w-4 h-4" /> Embutir em um orçamento
+        </button>
+      </div>
+    );
+  };
+
   // PDF de verdade com o mesmo visual da imagem (A4)
   const handleSendQuotePdf = async () => {
     if (!viewingBudget) return;
@@ -5556,7 +5688,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
           <td style="padding: 10px; font-weight: bold; color: #1e293b;">${it.productName}</td>
           <td style="padding: 10px; text-align: center; color: #475569;">${qtyDisplay}</td>
           <td style="padding: 10px; text-align: right; color: #475569; font-family: monospace;">${priceDisplay}</td>
-          <td style="padding: 10px; text-align: right; font-weight: bold; color: #b45309; font-family: monospace;">R$ ${rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>
+          <td style="padding: 10px; text-align: right; font-weight: bold; color: #b45309; font-family: monospace;">R$ ${rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
         </tr>
       `;
     }).join('');
@@ -5771,19 +5903,19 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     <div class="totals">
       <div class="totals-row">
         <span style="color: #64748b;">Subtotal dos Produtos:</span>
-        <span style="font-family: monospace;">R$ ${viewingBudget.subtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+        <span style="font-family: monospace;">R$ ${viewingBudget.subtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
       </div>
       <div class="totals-row">
         <span style="color: #64748b;">Desconto Escalonado (${viewingBudget.discount}%):</span>
-        <span style="font-family: monospace; color: #dc2626;">-R$ ${discountAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+        <span style="font-family: monospace; color: #dc2626;">-R$ ${discountAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
       </div>
       <div class="totals-row">
         <span style="color: #64748b;">Adicional de Frete (FOB/CIF):</span>
-        <span style="font-family: monospace;">R$ ${viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+        <span style="font-family: monospace;">R$ ${viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
       </div>
       <div class="totals-row totals-final">
         <span>VALOR LÍQUIDO TOTAL:</span>
-        <span style="font-family: monospace;">R$ ${viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+        <span style="font-family: monospace;">R$ ${viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
       </div>
     </div>
 
@@ -5795,8 +5927,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
           <span><strong>Status:</strong> ${viewingBudget.paymentStatus || 'Em Aberto'}</span>
         </div>
         <div style="display: flex; justify-content: space-between; font-family: monospace;">
-          <span>Pago / Sinal: <strong>R$ ${(viewingBudget.amountPaid || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</strong></span>
-          <span>Saldo Restante: <strong style="color: ${(viewingBudget.total - (viewingBudget.amountPaid || 0)) <= 0.01 ? '#047857' : '#b45309'};">R$ ${Math.max(0, viewingBudget.total - (viewingBudget.amountPaid || 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</strong></span>
+          <span>Pago / Sinal: <strong>R$ ${(viewingBudget.amountPaid || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
+          <span>Saldo Restante: <strong style="color: ${(viewingBudget.total - (viewingBudget.amountPaid || 0)) <= 0.01 ? '#047857' : '#b45309'};">R$ ${Math.max(0, viewingBudget.total - (viewingBudget.amountPaid || 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
         </div>
       </div>
     ` : ''}
@@ -5938,7 +6070,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/${it.unit}`;
       }
 
-      return `• *_Item #${idx + 1}_: ${it.productName}*\n  Quantidade: *${qtyDisplay}*\n  Preço Unitário: *${priceDisplay}*\n  Subtotal: *R$ ${rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*`;
+      return `• *_Item #${idx + 1}_: ${it.productName}*\n  Quantidade: *${qtyDisplay}*\n  Preço Unitário: *${priceDisplay}*\n  Subtotal: *R$ ${rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*`;
     }).join('\n\n');
 
     const money = (n: number) => 'R$ ' + n.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -6003,10 +6135,10 @@ ${itemRows}
 
 --------------------------------
 *RESUMO DE VALORES:*
-🔹 Subtotal: R$ ${viewingBudget.subtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-🏷️ Desconto Escalonado (${viewingBudget.discount}%): -R$ ${discountAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-🚚 Adicional de Frete (FOB/CIF): R$ ${viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-💰 *VALOR LÍQUIDO TOTAL: R$ ${viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}*
+🔹 Subtotal: R$ ${viewingBudget.subtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+🏷️ Desconto Escalonado (${viewingBudget.discount}%): -R$ ${discountAmount.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+🚚 Adicional de Frete (FOB/CIF): R$ ${viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+💰 *VALOR LÍQUIDO TOTAL: R$ ${viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*
 --------------------------------
 ✍ *Observações:* _${viewingBudget.observations || 'Nenhuma'}_
 
@@ -6372,7 +6504,7 @@ ${itemRows}
                 </AnimatePresence>
               </div>
               
-              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.08</span>
+              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.09</span>
             </div>
           </motion.div>
         )}
@@ -6459,7 +6591,7 @@ ${itemRows}
             >
               <ChevronLeft className="w-5 h-5" /> Voltar
             </button>
-            <span className="text-xs text-zinc-500">{quoteViewer.kind === 'draft' ? 'Prévia — ainda não salvo' : 'Orçamento salvo'}</span>
+            <span className="text-xs text-zinc-500">{quoteViewer.kind === 'saved' ? 'Orçamento salvo' : 'Prévia — ainda não salvo'}</span>
           </div>
           <div className="flex-1 overflow-auto overscroll-contain px-2 flex flex-col">
             <div className="my-auto">
@@ -6473,7 +6605,7 @@ ${itemRows}
             <p className="text-center text-[11px] text-zinc-500 py-2">Toque na imagem pra {quoteZoom ? 'diminuir' : 'ampliar'}</p>
             </div>
           </div>
-          <div className="shrink-0 p-3 grid gap-2 bg-black border-t border-neutral-900" style={{ gridTemplateColumns: quoteViewer.kind === 'draft' ? '1fr 1fr' : '1fr' }}>
+          <div className="shrink-0 p-3 grid gap-2 bg-black border-t border-neutral-900" style={{ gridTemplateColumns: quoteViewer.kind === 'saved' ? '1fr' : '1fr 1fr' }}>
             <button
               type="button"
               onClick={async () => {
@@ -6498,9 +6630,110 @@ ${itemRows}
                 Salvar orçamento
               </button>
             )}
+            {quoteViewer.kind === 'cubagem' && quoteViewer.cubKind && (
+              <button
+                type="button"
+                onClick={() => openCubEmbed(quoteViewer.cubKind!)}
+                className="bg-zinc-100 text-neutral-950 font-bold py-3.5 rounded-xl text-sm cursor-pointer active:scale-[0.98]"
+              >
+                Embutir em orçamento
+              </button>
+            )}
+            {quoteViewer.kind === 'cubagem' && cubPreview && (
+              <button
+                type="button"
+                onClick={() => shareText(budgetPlainText(cubPreview))}
+                className="col-span-2 text-zinc-300 font-semibold py-2.5 rounded-xl text-sm border border-neutral-800 cursor-pointer active:scale-[0.98] flex items-center justify-center gap-2"
+              >
+                <MessageCircle className="w-4 h-4" /> Enviar como texto
+              </button>
+            )}
           </div>
         </div>
       )}
+
+      {/* EMBUTIR CUBAGEM EM UM ORÇAMENTO */}
+      {cubEmbedKind && (() => {
+        const c = buildCubagemItems(cubEmbedKind);
+        const unitWord = cubEmbedKind === 'toras' ? (c.pieces > 1 ? 'toras' : 'tora') : (c.pieces > 1 ? 'peças' : 'peça');
+        const q = cubEmbedSearch.trim().toLowerCase();
+        const list = [...budgets]
+          .filter(b => !q || b.number.toLowerCase().includes(q) || (b.clientName || '').toLowerCase().includes(q))
+          .sort((a, b) => (b.date || '').localeCompare(a.date || '') || b.number.localeCompare(a.number));
+        const target = budgets.find(b => b.id === cubEmbedTarget);
+        const hasBasket = wizardSuspended || isCreatingBudget;
+        const optCls = (on: boolean) => `w-full text-left rounded-xl px-3.5 py-3 border cursor-pointer ${on ? 'border-amber-500 bg-amber-500/10' : 'border-neutral-800 bg-neutral-900'}`;
+        return (
+          <div className="fixed inset-0 z-[320] bg-neutral-950 flex flex-col">
+            <div className="flex items-center gap-2 px-4 py-3 border-b border-neutral-900 shrink-0">
+              <button type="button" onClick={() => setCubEmbedKind(null)} className="flex items-center gap-1 text-zinc-200 text-sm font-semibold cursor-pointer">
+                <ChevronLeft className="w-5 h-5" /> Voltar
+              </button>
+              <span className="ml-auto text-sm font-semibold text-zinc-100">Embutir cubagem</span>
+            </div>
+
+            <div className="flex-1 overflow-y-auto overscroll-contain p-4 space-y-3">
+              <div className="flex items-end justify-between bg-neutral-900 rounded-xl px-3.5 py-3 border border-neutral-800">
+                <div className="text-xs text-zinc-400 leading-snug">
+                  <span className="block text-zinc-100 font-semibold text-sm">{c.pieces} {unitWord} • {fmtM3(c.totalM3)} m³</span>
+                  {cubOpType[cubEmbedKind] === 'servico_corte' ? (cubEmbedKind === 'toras' ? 'Serviço de corte' : 'Serviço de desdobro') : (cubEmbedKind === 'toras' ? 'Venda de tora' : 'Venda de madeira')}
+                </div>
+                <span className="text-lg font-bold text-white">{fmtBRL(c.totalValue)}</span>
+              </div>
+
+              {hasBasket && (
+                <button type="button" onClick={() => setCubEmbedTarget('cesta')} className={optCls(cubEmbedTarget === 'cesta')}>
+                  <span className="block text-sm font-semibold text-zinc-100">Orçamento que estou montando</span>
+                  <span className="block text-xs text-zinc-400 mt-0.5">{bItems.length} {bItems.length === 1 ? 'item' : 'itens'} na cesta{(bSelectedClient?.name || bNewClientName) ? ` • ${bSelectedClient?.name || bNewClientName}` : ''}</span>
+                </button>
+              )}
+              <button type="button" onClick={() => setCubEmbedTarget('novo')} className={optCls(cubEmbedTarget === 'novo')}>
+                <span className="block text-sm font-semibold text-zinc-100">Orçamento novo só com isso</span>
+                <span className="block text-xs text-zinc-400 mt-0.5">{hasBasket ? 'Atenção: descarta a cesta que está em andamento' : 'Depois você escolhe o cliente e salva'}</span>
+              </button>
+
+              <div className="pt-2">
+                <span className="text-xs font-semibold text-zinc-400">Ou escolha um orçamento salvo</span>
+                <input
+                  type="search"
+                  value={cubEmbedSearch}
+                  onChange={e => setCubEmbedSearch(e.target.value)}
+                  placeholder="Buscar por cliente ou número"
+                  className="mt-2 w-full bg-neutral-900 border border-neutral-800 rounded-xl px-3.5 py-3 text-sm text-zinc-100 outline-none focus:border-amber-500"
+                />
+              </div>
+              {list.length === 0 ? (
+                <p className="text-xs text-zinc-500 py-4 text-center">{budgets.length === 0 ? 'Nenhum orçamento salvo ainda.' : 'Nada encontrado.'}</p>
+              ) : (
+                <div className="space-y-2">
+                  {list.slice(0, 60).map(b => (
+                    <button key={b.id} type="button" onClick={() => setCubEmbedTarget(b.id)} className={optCls(cubEmbedTarget === b.id)}>
+                      <span className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-zinc-100 truncate">{b.clientName || 'Sem cliente'}</span>
+                        <span className="text-sm font-semibold text-zinc-100 shrink-0">{fmtBRL(b.total)}</span>
+                      </span>
+                      <span className="block text-xs text-zinc-400 mt-0.5">{b.number} • {(b.date || '').split('-').reverse().join('/')} • {b.status}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="shrink-0 p-3 border-t border-neutral-900">
+              <button
+                type="button"
+                disabled={!cubEmbedTarget || (cubEmbedTarget !== 'cesta' && cubEmbedTarget !== 'novo' && !target)}
+                onClick={confirmCubEmbed}
+                className="w-full bg-amber-500 text-white font-bold py-3.5 rounded-xl text-sm cursor-pointer active:scale-[0.98] disabled:opacity-40"
+              >
+                {cubEmbedTarget === 'cesta' ? 'Colocar na cesta'
+                  : cubEmbedTarget === 'novo' ? 'Criar orçamento'
+                  : target ? `Embutir no ${target.number}` : 'Escolha onde embutir'}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Advanced Technical Settings panel */}
       <AnimatePresence>
@@ -7242,8 +7475,23 @@ ${itemRows}
 
                 {/* Ações rápidas */}
                 <div className="flex flex-col gap-2.5 mt-1">
+                  {wizardSuspended && bItems.length > 0 && (
+                    <button
+                      onClick={() => { setWizardSuspended(false); setIsCreatingBudget(true); setBWizardStep(1); setActiveTab('budgets'); }}
+                      className="w-full bg-neutral-900 border border-amber-500 active:scale-[0.98] text-zinc-100 py-3.5 px-4 rounded-2xl flex items-center justify-between cursor-pointer"
+                    >
+                      <span className="text-left">
+                        <span className="block text-sm font-semibold">Continuar orçamento pausado</span>
+                        <span className="block text-xs text-zinc-400">{bItems.length} {bItems.length === 1 ? 'item' : 'itens'} na cesta{(bSelectedClient?.name || bNewClientName) ? ` • ${bSelectedClient?.name || bNewClientName}` : ''}</span>
+                      </span>
+                      <ChevronRight className="w-5 h-5 text-zinc-400" />
+                    </button>
+                  )}
                   <button
-                    onClick={startNewBudget}
+                    onClick={() => {
+                      if (wizardSuspended && bItems.length > 0 && !window.confirm('Tem um orçamento pausado. Começar outro do zero e descartar a cesta pausada?')) return;
+                      startNewBudget();
+                    }}
                     className="w-full bg-amber-500 active:scale-[0.98] text-white font-bold py-4 px-4 rounded-2xl flex items-center justify-between transition-all cursor-pointer"
                   >
                     <span className="flex items-center gap-3">
@@ -7307,7 +7555,7 @@ ${itemRows}
                             <span className="text-xs text-zinc-400 block truncate">{b.clientName}</span>
                           </div>
                           <div className="text-right flex flex-col gap-1 shrink-0 items-end">
-                            <span className="font-mono text-zinc-100 font-bold block text-sm">R$ {b.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                            <span className="font-mono text-zinc-100 font-bold block text-sm">R$ {b.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                             <div className="flex items-center gap-2">
                               <div className="flex items-center gap-1.5">
                                 <span className={`w-2 h-2 rounded-full ${
@@ -7528,7 +7776,7 @@ ${itemRows}
                 <div className="bg-neutral-950 border border-neutral-800/80 rounded-xl p-2.5 flex flex-col">
                   <span className="text-[9px] uppercase tracking-wider text-amber-500 font-bold">Total Faturado</span>
                   <span className="text-xs font-black text-amber-400 font-mono mt-1 truncate">
-                    R$ {clients.reduce((acc, c) => acc + (c.totalSpent || 0), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    R$ {clients.reduce((acc, c) => acc + (c.totalSpent || 0), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
               </div>
@@ -7723,7 +7971,7 @@ ${itemRows}
                               {clientBudgets.length} {clientBudgets.length === 1 ? 'orçamento' : 'orçamentos'}
                             </span>
                             <span className="text-[11px] font-black text-emerald-400 font-mono">
-                              R$ {(c.totalSpent || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              R$ {(c.totalSpent || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
 
@@ -8266,7 +8514,7 @@ ${itemRows}
                               <div className="flex justify-between items-center">
                                 <span className="font-extrabold text-zinc-200">{b.number}</span>
                                 <div className="flex items-center gap-2">
-                                  <span className="text-emerald-400 font-bold">R$ {b.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                  <span className="text-emerald-400 font-bold">R$ {b.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                   <span className={`text-[8px] px-1.5 py-0.5 uppercase font-black rounded ${
                                     b.status === 'Vendido' ? 'bg-emerald-950 text-emerald-400 border border-emerald-900/30' :
                                     b.status === 'Aguardando Cliente' ? 'bg-amber-950 text-amber-500' : 'bg-neutral-800 text-zinc-400'
@@ -8339,7 +8587,7 @@ ${itemRows}
                           <div>
                             <span className="text-[8px] uppercase text-emerald-400 block font-black tracking-wider">Total Acumulado de Compras</span>
                             <span className="font-mono text-xs font-black text-zinc-200">
-                              R$ {(selectedClient.totalSpent || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              R$ {(selectedClient.totalSpent || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
                           <Users className="w-4 h-4 text-emerald-500" />
@@ -8713,12 +8961,12 @@ ${itemRows}
                                   </span>
                                 </div>
                                 <span className="text-xs text-zinc-300 font-medium block mt-1">
-                                  Preço base: R$ {calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / m³
+                                  Preço base: R$ {calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / m³
                                 </span>
                               </div>
                               <div className="mt-3">
                                 <span className="text-emerald-400 font-mono font-black text-2xl sm:text-3xl lg:text-4xl block tracking-tight drop-shadow-md">
-                                  R$ {(calcResult * calcProductPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  R$ {(calcResult * calcProductPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                                 <span className="text-xs text-emerald-300/90 font-mono font-bold block mt-1.5">
                                   {calcResult > 0 
@@ -8753,7 +9001,7 @@ ${itemRows}
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="grid grid-cols-2 gap-3">
                           {/* Ação 1: Adicionar ao Histórico */}
                           <button
                             type="button"
@@ -8762,17 +9010,6 @@ ${itemRows}
                           >
                             <PlusCircle className="w-4 h-4 stroke-[2.5]" />
                             <span>Guardar no Romaneio</span>
-                          </button>
-
-                          {/* Ação 2: Embutir no Orçamento do Cliente */}
-                          <button
-                            type="button"
-                            onClick={() => openAttachWoodModal('current_tora')}
-                            className="bg-neutral-900 hover:bg-neutral-850 text-amber-300 border-2 border-amber-500/60 hover:border-amber-400 font-black py-3.5 px-4 rounded-xl text-xs sm:text-sm uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer select-none shadow-md"
-                            title="Vincular e transferir esta tora direto para o orçamento do cliente"
-                          >
-                            <Receipt className="w-4 h-4 text-amber-400 stroke-[2.5]" />
-                            <span>Embutir no Orçamento</span>
                           </button>
 
                           {/* Ação 3: Zerar Medidas */}
@@ -8784,67 +9021,6 @@ ${itemRows}
                           >
                             <RotateCcw className="w-4 h-4" />
                             <span>Zerar Medidas</span>
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* STEP 4: DOCUMENTO COMERCIAL & EXPORTAÇÃO DO ORÇAMENTO (Alinhamento Perfeito) */}
-                      <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 space-y-3 shadow-md">
-                        <div className="flex items-center justify-between pb-2 border-b border-neutral-850">
-                          <div className="flex items-center gap-2">
-                            <FileText className="w-4 h-4 text-indigo-400" />
-                            <span className="text-xs font-black uppercase text-indigo-300 tracking-wider">
-                              Orçamento Comercial & Exportação
-                            </span>
-                          </div>
-                          <span className="text-[11px] text-zinc-400 font-medium hidden sm:inline-block">
-                            Romaneio limpo com histórico, m³ e valor final
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                          {/* 1. Ver Orçamento */}
-                          <button
-                            type="button"
-                            onClick={() => setShowTorasQuoteModal(true)}
-                            className="bg-neutral-900 hover:bg-neutral-850 text-indigo-300 border border-indigo-600/50 hover:border-indigo-400 font-black py-3 px-3 rounded-xl text-xs uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-                            title="Visualizar documento oficial de orçamento de toras"
-                          >
-                            <Eye className="w-4 h-4 stroke-[2.5]" />
-                            <span>Ver Orçamento</span>
-                          </button>
-
-                          {/* 2. Baixar PDF */}
-                          <button
-                            type="button"
-                            onClick={handleExportTorasPDF}
-                            className="bg-neutral-900 hover:bg-neutral-850 text-indigo-300 border border-indigo-600/50 hover:border-indigo-400 font-black py-3 px-3 rounded-xl text-xs uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-                            title="Baixar documento de orçamento em PDF formatado"
-                          >
-                            <FileDown className="w-4 h-4 text-indigo-400 stroke-[2.5]" />
-                            <span>Orçamento (PDF)</span>
-                          </button>
-
-                          {/* 3. Baixar PNG */}
-                          <button
-                            type="button"
-                            onClick={handleExportTorasPNG}
-                            className="bg-neutral-900 hover:bg-neutral-850 text-emerald-300 border border-emerald-600/50 hover:border-emerald-400 font-black py-3 px-3 rounded-xl text-xs uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-                            title="Exportar imagem nítida em PNG do orçamento limpo"
-                          >
-                            <Share2 className="w-4 h-4 text-emerald-400 stroke-[2.5]" />
-                            <span>Orçamento (PNG)</span>
-                          </button>
-
-                          {/* 4. WhatsApp */}
-                          <button
-                            type="button"
-                            onClick={handleCopyTorasWhatsApp}
-                            className="bg-neutral-900 hover:bg-neutral-850 text-emerald-300 border border-emerald-600/50 hover:border-emerald-400 font-black py-3 px-3 rounded-xl text-xs uppercase tracking-wider transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-                            title="Copiar orçamento com formatação profissional para o WhatsApp"
-                          >
-                            <MessageCircle className="w-4 h-4 text-emerald-400 stroke-[2.5]" />
-                            <span>WhatsApp</span>
                           </button>
                         </div>
                       </div>
@@ -8866,7 +9042,7 @@ ${itemRows}
                               </div>
                               <div className="text-right flex flex-col leading-tight">
                                 <span className="text-sm font-mono text-emerald-400 font-black">
-                                  Total: R$ {totalReaisStable.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  Total: R$ {totalReaisStable.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                                 <span className="text-xs font-mono text-indigo-300 font-bold mt-0.5">
                                   {totalM3.toFixed(3)} m³ total
@@ -8883,7 +9059,7 @@ ${itemRows}
                                     <span className="text-indigo-300 font-bold bg-neutral-950 px-2 py-0.5 rounded border border-neutral-800">({h.volume.toFixed(3)} m³)</span>
                                   </div>
                                   <div className="flex items-center gap-3">
-                                    <span className="text-emerald-400 font-black text-sm sm:text-base">R$ {h.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                    <span className="text-emerald-400 font-black text-sm sm:text-base">R$ {h.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                     <button
                                       type="button"
                                       onClick={() => {
@@ -8914,19 +9090,11 @@ ${itemRows}
                             )}
 
                             {/* Barra de Ações em Lote do Romaneio */}
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-indigo-900/40">
-                              <button
-                                type="button"
-                                onClick={() => openAttachWoodModal('history_toras')}
-                                className="sm:col-span-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-neutral-950 font-black py-3.5 px-4 rounded-xl text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-[0.98] transition-all select-none"
-                              >
-                                <Receipt className="w-4 h-4 stroke-[2.5]" />
-                                <span>📥 Transferir Romaneio Completo para o Orçamento</span>
-                              </button>
+                            <div className="pt-2 border-t border-indigo-900/40">
                               <button
                                 type="button"
                                 onClick={clearCalcHistory}
-                                className="bg-neutral-900 hover:bg-rose-950/50 hover:text-rose-300 text-zinc-400 hover:border-rose-800/60 border border-neutral-700 font-bold py-3.5 px-3 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                                className="w-full bg-neutral-900 hover:bg-rose-950/50 hover:text-rose-300 text-zinc-400 hover:border-rose-800/60 border border-neutral-700 font-bold py-3.5 px-3 rounded-xl text-xs uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 active:scale-[0.98]"
                                 title="Excluir Histórico de m³"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -8936,6 +9104,8 @@ ${itemRows}
                           </div>
                         );
                       })()}
+
+                      {renderCubagemSendPanel('toras')}
                     </div>
                   )}
                 </div>
@@ -9218,7 +9388,7 @@ ${itemRows}
                                   {p.length ? ` • ${p.length}m` : ''}
                                 </td>
                                 <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-400">
-                                  R$ {p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  R$ {p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </td>
                                 <td className="py-2.5 px-3 text-center">
                                   <div className="flex items-center justify-center gap-1.5">
@@ -9354,7 +9524,7 @@ ${itemRows}
                                       title="Clique para editar o preço rapidamente"
                                     >
                                       <div className="text-amber-400 font-mono font-black text-xs sm:text-sm flex items-center gap-1 hover:text-amber-300">
-                                        <span>R$ {p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                        <span>R$ {p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                         <Edit3 className="w-2.5 h-2.5 opacity-40 group-hover/price:opacity-100 transition-opacity" />
                                       </div>
                                       <span className="text-[9px] text-zinc-500 block uppercase font-bold mt-0.5">
@@ -9901,7 +10071,7 @@ ${itemRows}
                           </div>
                           <div className="text-right">
                             <span className="text-[9px] text-zinc-500 uppercase block font-bold">Preço de 1 Peça</span>
-                            <span className="text-xs font-mono text-emerald-400 font-black">R$ {singlePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                            <span className="text-xs font-mono text-emerald-400 font-black">R$ {singlePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                           </div>
                         </div>
                       </div>
@@ -9929,7 +10099,7 @@ ${itemRows}
                               </h5>
                             </div>
                             <span className="text-xs font-mono font-black text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2 py-1 rounded-lg">
-                              R$ {priceVal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / {newMeasureUnit}
+                              R$ {priceVal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / {newMeasureUnit}
                             </span>
                           </div>
 
@@ -9941,7 +10111,7 @@ ${itemRows}
                             ) : null}
                             {singleVol > 0 && <span className="text-indigo-400">({singleVol.toFixed(4)} m³/pç)</span>}
                             <span className="text-emerald-400 font-bold ml-auto">
-                              Total pç: R$ {singlePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              Total pç: R$ {singlePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
                         </div>
@@ -10595,13 +10765,13 @@ ${itemRows}
                             <div className="text-right text-indigo-400 font-bold">{totalWoodVol.toFixed(4)} m³</div>
                             
                             <div>Custo Madeira:</div>
-                            <div className="text-right">R$ {woodCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                            <div className="text-right">R$ {woodCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                             
                             <div>Acessórios/Mão-de-Obra:</div>
-                            <div className="text-right">R$ {(hardwareCost + laborCost).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                            <div className="text-right">R$ {(hardwareCost + laborCost).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
 
                             <div className="border-t border-neutral-900 pt-1 font-bold text-zinc-300">Custo Total de Produção:</div>
-                            <div className="border-t border-neutral-900 pt-1 text-right font-bold text-zinc-300">R$ {totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                            <div className="border-t border-neutral-900 pt-1 text-right font-bold text-zinc-300">R$ {totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                           </div>
 
                           <div className="flex justify-between items-center border-t border-neutral-800/80 pt-3 mt-1.5">
@@ -10609,10 +10779,10 @@ ${itemRows}
                               <span className="text-[9px] text-zinc-500 uppercase block font-extrabold tracking-wider">
                                 {hasCustomOverride ? "PREÇO FINAL DEFINIDO PELO MARCENEIRO" : `PREÇO RECOMENDADO DE VENDA${isMinimumApplied ? " (MÍNIMO DE FABRICAÇÃO)" : ""}`}
                               </span>
-                              <strong className="text-emerald-400 font-mono text-[22px] font-black">R$ {finalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</strong>
+                              <strong className="text-emerald-400 font-mono text-[22px] font-black">R$ {finalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                               {hasCustomOverride && (
                                 <span className="block text-[9.5px] text-zinc-500 font-semibold mt-0.5">
-                                  Sugerido pelo sistema: R$ {Math.max(300, calculatedPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  Sugerido pelo sistema: R$ {Math.max(300, calculatedPrice).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                               )}
                               {isMinimumApplied && (
@@ -11399,20 +11569,20 @@ ${itemRows}
                             <div className="text-right text-indigo-400 font-bold">{slabVol.toFixed(4)} m³</div>
 
                             <div>Custo Prancha Mesa:</div>
-                            <div className="text-right">R$ {woodCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                            <div className="text-right">R$ {woodCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
 
                             <div>Pés Mesa & Acabamento:</div>
-                            <div className="text-right">R$ {((tableLegs === 'iron' ? legCost : 0) + finishCost).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                            <div className="text-right">R$ {((tableLegs === 'iron' ? legCost : 0) + finishCost).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
 
                             {tableBenches && (
                               <>
                                 <div className="text-amber-500 font-bold">Custo 2 Bancos Extras:</div>
-                                <div className="text-right text-amber-500 font-bold">R$ {totalBenchesCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                                <div className="text-right text-amber-500 font-bold">R$ {totalBenchesCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                               </>
                             )}
 
                             <div className="border-t border-neutral-900 pt-1 font-bold text-zinc-300">Custo Total de Produção:</div>
-                            <div className="border-t border-neutral-900 pt-1 text-right font-bold text-zinc-300">R$ {totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                            <div className="border-t border-neutral-900 pt-1 text-right font-bold text-zinc-300">R$ {totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                           </div>
 
                           <div className="flex justify-between items-center border-t border-neutral-800/80 pt-3 mt-1.5">
@@ -11420,10 +11590,10 @@ ${itemRows}
                               <span className="text-[9px] text-zinc-500 uppercase block font-extrabold tracking-wider">
                                 {hasCustomOverride ? "PREÇO FINAL DEFINIDO PELO MARCENEIRO" : "PREÇO RECOMENDADO DE VENDA"}
                               </span>
-                              <strong className="text-emerald-400 font-mono text-[22px] font-black">R$ {finalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</strong>
+                              <strong className="text-emerald-400 font-mono text-[22px] font-black">R$ {finalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong>
                               {hasCustomOverride && (
                                 <span className="block text-[9.5px] text-zinc-500 font-semibold mt-0.5">
-                                  Sugerido pelo sistema: R$ {calculatedPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                  Sugerido pelo sistema: R$ {calculatedPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                               )}
                             </div>
@@ -11705,7 +11875,7 @@ ${itemRows}
 
                       <div className="flex justify-between items-start gap-2">
                         <span className="font-extrabold text-zinc-200 font-mono text-xs sm:text-sm">{b.number}</span>
-                        <span className="text-xs sm:text-sm font-mono font-black text-emerald-400 bg-neutral-900 border border-neutral-850/60 px-2.5 py-1 rounded-xl">R$ {b.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                        <span className="text-xs sm:text-sm font-mono font-black text-emerald-400 bg-neutral-900 border border-neutral-850/60 px-2.5 py-1 rounded-xl">R$ {b.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                       </div>
 
                       <div className="text-xs sm:text-sm font-bold text-zinc-300 mt-2.5">{b.clientName}</div>
@@ -11740,11 +11910,12 @@ ${itemRows}
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              startEditBudget(b);
+                              setCubPreferredBudgetId(b.id);
+                              setViewingBudget(null);
                               setActiveTab('products');
                               setProductsSubTab('cubagem');
                               setProdCalcMode('toras');
-                              triggerNotification(`Orçamento ${b.number} pronto para receber toras!`);
+                              triggerNotification(`Meça as toras e toque em "Embutir em um orçamento" — o ${b.number} já vem marcado.`);
                             }}
                             className="bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-500/50 text-indigo-300 hover:text-indigo-200 px-2.5 py-1.5 rounded-xl text-[10px] font-black uppercase tracking-tight flex items-center gap-1 cursor-pointer transition-colors"
                             title="Cubar e embutir toras de corte neste orçamento"
@@ -12120,7 +12291,7 @@ ${itemRows}
                         setActiveTab('products');
                         setProductsSubTab('cubagem');
                         setProdCalcMode('toras');
-                        triggerNotification('Meça a tora e toque em "Embutir no Orçamento" pra voltar pra cesta.');
+                        triggerNotification('Meça a tora e toque em "Embutir em um orçamento" pra voltar pra cesta.');
                       }}
                       className="bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white rounded-xl px-3 py-2.5 text-left cursor-pointer select-none transition-all"
                     >
@@ -12352,16 +12523,16 @@ ${itemRows}
                                 <h5 className="text-base font-black text-zinc-150 leading-snug block mt-1">{p.name}</h5>
                                 <p className="text-sm text-yellow-500 font-extrabold mt-1">
                                   {pKind === 'largura'
-                                    ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} por cm/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/pç (${dims.width}cm × ${String(dims.length).replace('.', ',')}m)`
+                                    ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} por cm/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/pç (${dims.width}cm × ${String(dims.length).replace('.', ',')}m)`
                                     : pKind === 'metro'
-                                      ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/pç de ${String(dims.length).replace('.', ',')}m`
+                                      ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/pç de ${String(dims.length).replace('.', ',')}m`
                                       : pKind === 'm3'
-                                        ? `R$ ${p.price.toLocaleString('pt-BR')}/m³ • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/tora`
+                                        ? `R$ ${p.price.toLocaleString('pt-BR')}/m³ • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/tora`
                                         : pKind === 'bloco'
-                                          ? `R$ ${p.price.toLocaleString('pt-BR')}/m³ (bloco) • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/pç`
+                                          ? `R$ ${p.price.toLocaleString('pt-BR')}/m³ (bloco) • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/pç`
                                           : pKind === 'milheiro'
-                                            ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/milheiro`
-                                            : `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} a peça`}
+                                            ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/milheiro`
+                                            : `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} a peça`}
                                 </p>
                               </div>
 
@@ -12513,7 +12684,7 @@ ${itemRows}
                                 <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-wider block">Valor Previsto</span>
                                 <div className="flex items-baseline gap-1.5">
                                   <span className="font-mono font-black text-amber-400 text-sm sm:text-base">
-                                    R$ {lineTotalPreview.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                    R$ {lineTotalPreview.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </span>
                                   {specLabel && (
                                     <span className="font-mono text-[10px] text-zinc-400 truncate">{specLabel}</span>
@@ -12613,7 +12784,7 @@ ${itemRows}
                           <div className="text-right">
                             <span className="text-[10px] uppercase font-bold text-zinc-400 block leading-tight">Subtotal</span>
                             <span className="font-mono font-black text-amber-400 text-sm sm:text-base">
-                              R$ {calculatedSubtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              R$ {calculatedSubtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
                           <button
@@ -12691,7 +12862,7 @@ ${itemRows}
                                           <span>{cInfo.label}</span>
                                           <span className="opacity-70 font-normal">({entries.length})</span>
                                         </div>
-                                        <span className="font-mono font-bold">R$ {groupSubtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                                        <span className="font-mono font-bold">R$ {groupSubtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                                       </div>
 
                                       {entries.map(({ item, idx }) => {
@@ -12770,7 +12941,7 @@ ${itemRows}
                                                 </div>
 
                                                 <span className="font-mono font-bold text-amber-400 text-xs min-w-[65px] text-right">
-                                                  R$ {itemTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                                  R$ {itemTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                                 </span>
 
                                                 {/* Edit Dimensions Button */}
@@ -12965,7 +13136,7 @@ ${itemRows}
                                         </div>
 
                                         <span className="font-mono font-bold text-amber-400 text-xs min-w-[65px] text-right">
-                                          R$ {itemTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                          R$ {itemTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </span>
 
                                         {/* Edit Dimensions Button */}
@@ -13118,7 +13289,7 @@ ${itemRows}
                   <div className="bg-neutral-950 p-4 rounded-xl border border-neutral-800 flex flex-col gap-2.5">
                     <div className="flex justify-between items-center text-xs pb-2 border-b border-neutral-850">
                       <span className="text-zinc-400 font-extrabold uppercase">Soma das Madeiras:</span>
-                      <span className="font-extrabold text-zinc-100 font-mono text-xs">R$ {calculatedSubtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                      <span className="font-extrabold text-zinc-100 font-mono text-xs">R$ {calculatedSubtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3 pb-2.5 border-b border-neutral-850">
@@ -13193,7 +13364,7 @@ ${itemRows}
                       </div>
                       <div className="text-right flex flex-col justify-end h-full">
                         <span className="text-[9px] text-zinc-400 uppercase block font-black mb-0.5">TOTAL LÍQUIDO</span>
-                        <span className="text-base sm:text-lg font-black text-emerald-400 font-mono leading-none">R$ {calculatedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                        <span className="text-base sm:text-lg font-black text-emerald-400 font-mono leading-none">R$ {calculatedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                       </div>
                     </div>
 
@@ -13285,12 +13456,12 @@ ${itemRows}
                     <div className="flex items-end justify-between border-t border-neutral-800 pt-3">
                       <div className="text-[11px] text-zinc-500 leading-relaxed">
                         {viewingBudget.items.length} {viewingBudget.items.length === 1 ? 'item' : 'itens'}
-                        {discV > 0 && <><br />Desconto: −R$ {discV.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</>}
-                        {viewingBudget.freight > 0 && <><br />Frete: R$ {viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</>}
+                        {discV > 0 && <><br />Desconto: −R$ {discV.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>}
+                        {viewingBudget.freight > 0 && <><br />Frete: R$ {viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</>}
                       </div>
                       <div className="text-right">
                         <span className="text-[11px] text-zinc-500 block">Total</span>
-                        <span className="text-2xl font-bold text-white tabular-nums">R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                        <span className="text-2xl font-bold text-white tabular-nums">R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                       </div>
                     </div>
                   </div>
@@ -13418,13 +13589,13 @@ ${itemRows}
                           <span className="text-zinc-100 font-semibold block leading-snug">{it.productName}</span>
                           <span className="text-zinc-500 block mt-0.5">{describeBudgetItem(it).qty}{describeBudgetItem(it).measures ? ` • ${describeBudgetItem(it).measures}` : ''}</span>
                         </div>
-                        <span className="text-zinc-100 font-semibold shrink-0 tabular-nums">R$ {itTotalOutput.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                        <span className="text-zinc-100 font-semibold shrink-0 tabular-nums">R$ {itTotalOutput.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                       </div>
                     );
                   })}
                   <div className="flex justify-between text-sm text-white font-bold pt-2">
                     <span>Total</span>
-                    <span className="tabular-nums">R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</span>
+                    <span className="tabular-nums">R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                   </div>
                 </div>
 
@@ -13527,7 +13698,7 @@ ${itemRows}
                   <div className="flex items-center justify-between text-[10px] font-mono bg-neutral-900/70 px-2.5 py-1.5 rounded-lg border border-neutral-800/80">
                     <span className="text-zinc-400 font-sans font-bold">Saldo Restante a Receber:</span>
                     <span className={`font-black ${Math.max(0, viewingBudget.total - (viewingBudget.amountPaid || 0)) <= 0.01 ? 'text-emerald-400' : 'text-amber-400'}`}>
-                      R$ {Math.max(0, viewingBudget.total - (viewingBudget.amountPaid || 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                      R$ {Math.max(0, viewingBudget.total - (viewingBudget.amountPaid || 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
 
@@ -13822,7 +13993,7 @@ ${itemRows}
                                  <td className="p-1 truncate max-w-[150px] font-sans font-bold">{it.productName}</td>
                                  <td className="p-1 text-center font-mono text-[7px]">{qtyDisplay}</td>
                                  <td className="p-1 text-right font-mono">{priceDisplay}</td>
-                                 <td className="p-1 text-right font-mono text-amber-900 font-extrabold font-bold">R$ {rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>
+                                 <td className="p-1 text-right font-mono text-amber-900 font-extrabold font-bold">R$ {rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                                </tr>
                              );
                            })}
@@ -13832,11 +14003,11 @@ ${itemRows}
 
                     {/* Totals in PDF */}
                     <div className="space-y-1 text-right font-mono text-[8.5px] border-t border-zinc-200 pt-2 text-zinc-600">
-                      <div>Subtotal: R$ {viewingBudget.subtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
-                      <div>Desconto Comercial ({viewingBudget.discount}%): -R$ {(viewingBudget.subtotal * (viewingBudget.discount / 100)).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
-                      <div>Frete FOB contratado: R$ {viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                      <div>Subtotal: R$ {viewingBudget.subtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                      <div>Desconto Comercial ({viewingBudget.discount}%): -R$ {(viewingBudget.subtotal * (viewingBudget.discount / 100)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                      <div>Frete FOB contratado: R$ {viewingBudget.freight.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                       <div className="text-xs font-bold text-zinc-900/90 pt-1 border-t border-zinc-100">
-                        VALOR LÍQUIDO FINAL: R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        VALOR LÍQUIDO FINAL: R$ {viewingBudget.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </div>
                     </div>
 
@@ -13989,7 +14160,7 @@ ${itemRows}
                              <td className="p-1 truncate max-w-[150px] font-sans font-bold">{pName}</td>
                              <td className="p-1 text-center font-mono text-[7px]">{qtyDisplay}</td>
                              <td className="p-1 text-right font-mono">{priceDisplay}</td>
-                             <td className="p-1 text-right font-mono text-amber-900 font-extrabold font-bold">R$ {rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>
+                             <td className="p-1 text-right font-mono text-amber-900 font-extrabold font-bold">R$ {rowTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                            </tr>
                          );
                        })}
@@ -13999,11 +14170,11 @@ ${itemRows}
 
                 {/* Totals in PDF */}
                 <div className="space-y-1 text-right font-mono text-[8.5px] border-t border-zinc-200 pt-2 text-zinc-600">
-                  <div>Subtotal: R$ {calculatedSubtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
-                  <div>Desconto Comercial ({bDiscount}%): -R$ {(calculatedSubtotal * (parseFloat(String(bDiscount || 0)) / 100)).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
-                  <div>Frete FOB contratado: R$ {parseFloat(String(bFreight || 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                  <div>Subtotal: R$ {calculatedSubtotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                  <div>Desconto Comercial ({bDiscount}%): -R$ {(calculatedSubtotal * (parseFloat(String(bDiscount || 0)) / 100)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
+                  <div>Frete FOB contratado: R$ {parseFloat(String(bFreight || 0)).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                   <div className="text-xs font-bold text-zinc-900/90 pt-1 border-t border-zinc-100">
-                    VALOR LÍQUIDO FINAL: R$ {calculatedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                    VALOR LÍQUIDO FINAL: R$ {calculatedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </div>
                 </div>
 
@@ -14147,7 +14318,7 @@ ${itemRows}
                               Subtotal: R$ ${calculatedSubtotal.toLocaleString('pt-BR')}<br/>
                               Desconto comercial: ${bDiscount}%<br/>
                               Frete: R$ ${parseFloat(String(bFreight)).toLocaleString('pt-BR')}<br/>
-                              <div style="font-size:20px; color:#c2410c; margin-top:10px;">TOTAL L&Iacute;QUIDO: R$ ${calculatedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</div>
+                              <div style="font-size:20px; color:#c2410c; margin-top:10px;">TOTAL L&Iacute;QUIDO: R$ ${calculatedTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
                             </div>
                           </body>
                         </html>
@@ -14224,6 +14395,7 @@ ${itemRows}
           {/* IMAGEM DO ORÇAMENTO (fica fora da tela, só é "fotografada") */}
           {viewingBudget && renderQuoteCard(viewingBudget, 'quote-share-card')}
           {isCreatingBudget && !viewingBudget && bItems.length > 0 && renderQuoteCard(draftBudget, 'quote-draft-card')}
+          {cubPreview && renderQuoteCard(cubPreview, 'quote-cubagem-card')}
 
           {/* OFFSCREEN CLEAN COMMERCIAL QUOTATION CARDS FOR HIGH-RES EXPORT (PNG/PDF)  */}
           {/* ========================================================================= */}
@@ -14322,10 +14494,10 @@ ${itemRows}
                           Valor Total Final
                         </span>
                         <span className="text-3xl font-black font-mono text-emerald-950 block mt-1">
-                          R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                         <span className="text-xs text-emerald-700 font-medium block mt-1">
-                          Preço base: R$ {calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / m³
+                          Preço base: R$ {calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / m³
                         </span>
                       </div>
                     </div>
@@ -14352,7 +14524,7 @@ ${itemRows}
                                     <span className="font-mono font-bold text-indigo-950">{item.volume.toFixed(3)} m³</span>
                                   </div>
                                   <div className="text-right text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
-                                    R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                    R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </div>
                                 </div>
                               ))}
@@ -14383,7 +14555,7 @@ ${itemRows}
                                       {it.volume.toFixed(3)}
                                     </td>
                                     <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                                      R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                      R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </td>
                                   </tr>
                                 ))}
@@ -14415,7 +14587,7 @@ ${itemRows}
                                         {it.volume.toFixed(3)}
                                       </td>
                                       <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                                        R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                        R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                     </tr>
                                   );
@@ -14435,7 +14607,7 @@ ${itemRows}
                               Volume: <strong>{grandTotalM3.toFixed(3)} m³</strong>
                             </span>
                             <span className="text-sm font-mono font-black text-emerald-300">
-                              R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
                         </div>
@@ -14464,10 +14636,10 @@ ${itemRows}
                                 {it.volume.toFixed(3)} m³
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                                R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </td>
                               <td className="py-2.5 px-3 text-right font-bold font-mono text-emerald-700">
-                                R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </td>
                             </tr>
                           ))}
@@ -14482,7 +14654,7 @@ ${itemRows}
                             </td>
                             <td className="py-3 px-3"></td>
                             <td className="py-3 px-3 text-right font-mono text-emerald-900 text-sm">
-                              R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </td>
                           </tr>
                         </tfoot>
@@ -14614,10 +14786,10 @@ ${itemRows}
                           Valor Total Final
                         </span>
                         <span className="text-3xl font-black font-mono text-emerald-950 block mt-1">
-                          R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                         <span className="text-xs text-emerald-700 font-medium block mt-1">
-                          Preço base: R$ {blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / m³
+                          Preço base: R$ {blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / m³
                         </span>
                       </div>
                     </div>
@@ -14644,7 +14816,7 @@ ${itemRows}
                                     <span className="font-mono font-bold text-amber-950">{item.volume.toFixed(3)} m³</span>
                                   </div>
                                   <div className="text-right text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
-                                    R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                    R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </div>
                                 </div>
                               ))}
@@ -14677,7 +14849,7 @@ ${itemRows}
                                       {it.volumeTotal.toFixed(3)}
                                     </td>
                                     <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                                      R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                      R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </td>
                                   </tr>
                                 ))}
@@ -14711,7 +14883,7 @@ ${itemRows}
                                         {it.volumeTotal.toFixed(3)}
                                       </td>
                                       <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                                        R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                        R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                     </tr>
                                   );
@@ -14731,7 +14903,7 @@ ${itemRows}
                               Volume: <strong>{grandTotalM3.toFixed(3)} m³</strong>
                             </span>
                             <span className="text-sm font-mono font-black text-emerald-300">
-                              R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
                         </div>
@@ -14764,10 +14936,10 @@ ${itemRows}
                                 {it.volumeTotal.toFixed(3)} m³
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                                R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </td>
                               <td className="py-2.5 px-3 text-right font-bold font-mono text-emerald-700">
-                                R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </td>
                             </tr>
                           ))}
@@ -14784,7 +14956,7 @@ ${itemRows}
                             </td>
                             <td className="py-3 px-3"></td>
                             <td className="py-3 px-3 text-right font-mono text-emerald-900 text-sm">
-                              R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </td>
                           </tr>
                         </tfoot>
@@ -14973,10 +15145,10 @@ ${itemRows}
                                 Valor Total Final
                               </span>
                               <span className="text-3xl font-black font-mono text-emerald-950 block mt-1">
-                                R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </span>
                               <span className="text-xs text-emerald-700 font-medium block mt-1">
-                                Preço base: R$ {calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / m³
+                                Preço base: R$ {calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / m³
                               </span>
                             </div>
                           </div>
@@ -15003,7 +15175,7 @@ ${itemRows}
                                           <span className="font-mono font-bold text-indigo-950">{item.volume.toFixed(3)} m³</span>
                                         </div>
                                         <div className="text-right text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
-                                          R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                          R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </div>
                                       </div>
                                     ))}
@@ -15034,7 +15206,7 @@ ${itemRows}
                                             {it.volume.toFixed(3)}
                                           </td>
                                           <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                                            R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                            R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                           </td>
                                         </tr>
                                       ))}
@@ -15066,7 +15238,7 @@ ${itemRows}
                                               {it.volume.toFixed(3)}
                                             </td>
                                             <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                                              R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                              R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                             </td>
                                           </tr>
                                         );
@@ -15086,7 +15258,7 @@ ${itemRows}
                                     Volume: <strong>{grandTotalM3.toFixed(3)} m³</strong>
                                   </span>
                                   <span className="text-sm font-mono font-black text-emerald-300">
-                                    R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                    R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </span>
                                 </div>
                               </div>
@@ -15116,10 +15288,10 @@ ${itemRows}
                                         {it.volume.toFixed(3)} m³
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                                        R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                        R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-bold font-mono text-emerald-700">
-                                        R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                        R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                     </tr>
                                   ))}
@@ -15134,7 +15306,7 @@ ${itemRows}
                                     </td>
                                     <td className="py-3 px-3"></td>
                                     <td className="py-3 px-3 text-right font-mono text-emerald-900 text-sm">
-                                      R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                      R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </td>
                                   </tr>
                                 </tfoot>
@@ -15335,10 +15507,10 @@ ${itemRows}
                                 Valor Total Final
                               </span>
                               <span className="text-3xl font-black font-mono text-emerald-950 block mt-1">
-                                R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                               </span>
                               <span className="text-xs text-emerald-700 font-medium block mt-1">
-                                Preço base: R$ {blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} / m³
+                                Preço base: R$ {blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} / m³
                               </span>
                             </div>
                           </div>
@@ -15365,7 +15537,7 @@ ${itemRows}
                                           <span className="font-mono font-bold text-amber-950">{item.volume.toFixed(3)} m³</span>
                                         </div>
                                         <div className="text-right text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
-                                          R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                          R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                         </div>
                                       </div>
                                     ))}
@@ -15398,7 +15570,7 @@ ${itemRows}
                                             {it.volumeTotal.toFixed(3)}
                                           </td>
                                           <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                                            R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                            R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                           </td>
                                         </tr>
                                       ))}
@@ -15432,7 +15604,7 @@ ${itemRows}
                                               {it.volumeTotal.toFixed(3)}
                                             </td>
                                             <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 whitespace-nowrap">
-                                              R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                              R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                             </td>
                                           </tr>
                                         );
@@ -15452,7 +15624,7 @@ ${itemRows}
                                     Volume: <strong>{grandTotalM3.toFixed(3)} m³</strong>
                                   </span>
                                   <span className="text-sm font-mono font-black text-emerald-300">
-                                    R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                    R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                   </span>
                                 </div>
                               </div>
@@ -15486,10 +15658,10 @@ ${itemRows}
                                         {it.volumeTotal.toFixed(3)} m³
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-slate-600">
-                                        R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                        R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-bold font-mono text-emerald-700">
-                                        R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                        R$ {it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                       </td>
                                     </tr>
                                   ))}
@@ -15506,7 +15678,7 @@ ${itemRows}
                                     </td>
                                     <td className="py-3 px-3"></td>
                                     <td className="py-3 px-3 text-right font-mono text-emerald-900 text-sm">
-                                      R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                      R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </td>
                                   </tr>
                                 </tfoot>
@@ -16231,7 +16403,7 @@ ${itemRows}
                                   <div className="text-right sm:ml-auto shrink-0">
                                     <span className="text-zinc-400 text-[9px] block">Subtotal deste Item:</span>
                                     <span className="text-emerald-400 text-xs sm:text-sm font-black">
-                                      R$ {itemCalc.totalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                                      R$ {itemCalc.totalPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                     </span>
                                   </div>
                                 </div>
@@ -16259,7 +16431,7 @@ ${itemRows}
                           Valor Total dos {parsedWhatsappItems.length} Materiais Decodificados:
                         </span>
                         <span className="text-sm sm:text-base font-black font-mono text-emerald-400">
-                          R$ {totalOrderEstimate.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          R$ {totalOrderEstimate.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                         </span>
                       </div>
                     )}
@@ -17073,7 +17245,7 @@ ${itemRows}
                         <div className="pt-2 border-t border-neutral-900 flex justify-between items-center text-xs">
                           <span className="text-zinc-400 font-medium">Valor Total da Cubagem:</span>
                           <span className="font-mono text-base font-black text-amber-400">
-                            R$ {summaryValReais.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                            R$ {summaryValReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
                         </div>
                       </div>
@@ -17129,7 +17301,7 @@ ${itemRows}
                         Preço por m³ (R$)
                       </label>
                       <span className="text-[10px] text-amber-400 font-mono font-bold">
-                        R$ {attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}/m³
+                        R$ {attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -17240,7 +17412,7 @@ ${itemRows}
                             )}
                             {clientBudgets.map(b => (
                               <option key={b.id} value={b.id}>
-                                📥 Embutir no Orçamento {b.number} — R$ {b.total.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} ({b.items.length} itens)
+                                📥 Embutir no Orçamento {b.number} — R$ {b.total.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ({b.items.length} itens)
                               </option>
                             ))}
                             <option value="new_budget">
