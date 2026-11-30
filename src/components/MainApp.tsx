@@ -51,6 +51,7 @@ import { saveAndShareTextFile, savePdfDoc } from '../utils/nativeFile';
 import defaultLogoMark from '../assets/brand/logo-mark.png';
 import { writeAutoBackup, getLastAutoBackup, isAutoBackupAvailable, localStorageUsageKB, AutoBackupInfo } from '../utils/autoBackup';
 import { decodeOrderWithAI, AIKeyMissingError, getGeminiKey, setGeminiKey } from '../utils/aiOrderDecoder';
+import { NumInput } from './NumInput';
 
 // Helper to format Brazilian CPF or CNPJ
 export function formatCpfCnpj(raw: string): string {
@@ -105,6 +106,19 @@ interface MainAppProps {
 // MIL             : preço por milheiro
 // UN e o resto    : preço fixo por peça                -> preço × quantidade
 // A espessura NÃO muda o preço: é só informação (prancha 4 ou 6cm; tábua 2,5 / 3 / 4cm).
+// Número no jeito brasileiro (vírgula) e "1 pç" / "2 pçs"
+const brNum = (n: number, d = 2): string => (Number(n) || 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const pcsLbl = (n: number | string): string => `${n} ${Number(n) === 1 ? 'pç' : 'pçs'}`;
+
+const brDec = (v: unknown): string => String(v ?? '').replace('.', ',');
+
+// Data pra mostrar: 2026-11-17 -> 17/11/2026 (o que já vier em outro formato fica igual)
+const fmtDateBR = (d?: string): string => {
+  if (!d) return '';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(d);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : d;
+};
+
 type PricingKind = 'largura' | 'metro' | 'm3' | 'bloco' | 'milheiro' | 'unidade';
 const getPricingKind = (prod: { unit: string }): PricingKind => {
   const u = (prod.unit || '').toUpperCase();
@@ -666,7 +680,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
   const [tableMargin, setTableMargin] = useState<string>('30');
   const [tableBenches, setTableBenches] = useState<boolean>(false);
   const [tableCustomPrice, setTableCustomPrice] = useState<string>('');
-  const [calcSubTab, setCalcSubTab] = useState<'explanation' | 'new_measure' | 'porteiras' | 'mesas' | 'pranchas' | 'toras'>('pranchas');
+  const [calcSubTab, setCalcSubTab] = useState<'explanation' | 'new_measure' | 'porteiras' | 'mesas' | 'pranchas' | 'toras'>('porteiras');
   
   // Products/Madeiras Tab States - Default to 'cubagem' as requested
   const [productsSubTab, setProductsSubTab] = useState<'cubagem' | 'catalogo' | 'sob_medida'>('cubagem');
@@ -1488,8 +1502,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       value: value
     };
     setCalcHistory(prev => [item, ...prev]);
-    onAddLog(`Tora de ${vol.toFixed(3)}m³ adicionada ao histórico. Valor: R$ ${value.toFixed(2)}`);
-    triggerNotification(`Adicionado ao histórico: ${vol.toFixed(3)} m³`);
+    onAddLog(`Tora de ${vol.toFixed(3).replace('.', ',')}m³ adicionada ao histórico. Valor: R$ ${brNum(value)}`);
+    triggerNotification(`Adicionado ao histórico: ${vol.toFixed(3).replace('.', ',')} m³`);
   };
 
   const clearCalcHistory = () => {
@@ -2161,7 +2175,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       name: newClientName.trim(),
       clientType: newClientType,
       document: newClientDocument ? formatCpfCnpj(newClientDocument) : undefined,
-      phone: newClientPhone || '(00) 00000-0000',
+      phone: newClientPhone || '',
       whatsapp: newClientWhatsapp ? newClientWhatsapp.replace(/\D/g, '') : '',
       address: newClientAddress || 'Retira na Distribuidora',
       city: newClientCity || undefined,
@@ -2346,7 +2360,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       id: 'c_' + Date.now(),
       name: quickClientName.trim(),
       clientType: 'PF',
-      phone: quickClientPhone || '(00) 00000-0000',
+      phone: quickClientPhone || '',
       whatsapp: quickClientPhone ? quickClientPhone.replace(/\D/g, '') : '',
       address: 'Retira na Madeireira',
       city: quickClientCity || undefined,
@@ -2396,8 +2410,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     if (unit === 'M3') {
       const vol = parseCubicMeters(dia, l);
       unitPiecePrice = vol * prod.price;
-      specDescription = `Ø${dia}cm × ${l}m (${vol.toFixed(3)} m³/pç)`;
-      formulaDesc = `Ø${dia}cm × ${l}m (${vol.toFixed(3)} m³) × R$ ${prod.price.toFixed(2)}/m³`;
+      specDescription = `Ø${brDec(dia)}cm × ${brDec(l)}m (${vol.toFixed(3).replace('.', ',')} m³/pç)`;
+      formulaDesc = `Ø${brDec(dia)}cm × ${brDec(l)}m (${vol.toFixed(3).replace('.', ',')} m³) × R$ ${brNum(prod.price)}/m³`;
       return {
         pricePerMeter: 0,
         unitPiecePrice,
@@ -2411,8 +2425,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     if (unit === 'M3_BLOCO') {
       const vol = ((th || 5) * (w || 15) * (l || 3)) / 10000;
       unitPiecePrice = vol * prod.price;
-      specDescription = `${th}×${w}cm × ${l}m (${vol.toFixed(3)} m³/pç)`;
-      formulaDesc = `Bloco ${th}×${w}cm × ${l}m (${vol.toFixed(3)} m³) × R$ ${prod.price.toFixed(2)}`;
+      specDescription = `${th}×${brDec(w)}cm × ${brDec(l)}m (${vol.toFixed(3).replace('.', ',')} m³/pç)`;
+      formulaDesc = `Bloco ${th}×${brDec(w)}cm × ${brDec(l)}m (${vol.toFixed(3).replace('.', ',')} m³) × R$ ${brNum(prod.price)}`;
       return {
         pricePerMeter: 0,
         unitPiecePrice,
@@ -2430,24 +2444,24 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       const curL = l > 0 ? l : 3;
       pricePerMeter = curW * prod.price;
       unitPiecePrice = pricePerMeter * curL;
-      specDescription = `${curW}cm larg × ${curL}m${th ? ` × ${th}cm esp` : ''}`;
-      formulaDesc = `${curW}cm × R$ ${prod.price.toFixed(2)}/cm × ${curL}m = R$ ${unitPiecePrice.toFixed(2)}/pç`;
+      specDescription = `${brDec(curW)}cm larg × ${brDec(curL)}m${th ? ` × ${brDec(th)}cm esp` : ''}`;
+      formulaDesc = `${brDec(curW)}cm × R$ ${brNum(prod.price)}/cm × ${brDec(curL)}m = R$ ${brNum(unitPiecePrice)}/pç`;
     } else if (kind === 'metro') {
       const curL = l > 0 ? l : 1;
       pricePerMeter = prod.price;
       unitPiecePrice = prod.price * curL;
-      specDescription = curL === 1 ? '1m (corrido)' : `${curL}m`;
-      formulaDesc = `R$ ${prod.price.toFixed(2)}/m × ${curL}m`;
+      specDescription = curL === 1 ? '1m (corrido)' : `${brDec(curL)}m`;
+      formulaDesc = `R$ ${brNum(prod.price)}/m × ${brDec(curL)}m`;
     } else if (kind === 'milheiro') {
       pricePerMeter = prod.price;
       unitPiecePrice = prod.price / 1000;
       specDescription = 'milheiro';
-      formulaDesc = `R$ ${prod.price.toFixed(2)}/milheiro`;
+      formulaDesc = `R$ ${brNum(prod.price)}/milheiro`;
     } else {
       pricePerMeter = prod.price;
       unitPiecePrice = prod.price;
       specDescription = 'peça';
-      formulaDesc = `R$ ${prod.price.toFixed(2)}/${unit || 'un'}`;
+      formulaDesc = `R$ ${brNum(prod.price)}/${unit || 'un'}`;
     }
 
     return {
@@ -2471,6 +2485,14 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     }
     return calculateProductItemValues(item.product, dims, item.quantity);
   };
+
+  // Quanto cada cliente já comprou = soma dos orçamentos marcados como Vendido (sempre bate com os orçamentos)
+  const spentByClient = useMemo(() => {
+    const m: Record<string, number> = {};
+    budgets.forEach(b => { if (b.status === 'Vendido' && b.clientId) m[b.clientId] = (m[b.clientId] || 0) + (b.total || 0); });
+    return m;
+  }, [budgets]);
+  const spentOf = (id?: string) => (id ? spentByClient[id] || 0 : 0);
 
   // Budget calculations
   const calculatedSubtotal = useMemo(() => {
@@ -2516,8 +2538,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       ...prev
     ]);
 
-    triggerNotification(`Adicionado ao Romaneio: ${q} pçs de ${th}x${wd}cm x ${len}m (${volTotal.toFixed(3)} m³)`);
-    onAddLog(`Lote de ${q} prancha(s) ${th}x${wd}cm x ${len}m adicionado ao romaneio de desdobro.`);
+    triggerNotification(`Adicionado ao Romaneio: ${pcsLbl(q)} de ${th}x${brDec(wd)}cm x ${brDec(len)}m (${volTotal.toFixed(3).replace('.', ',')} m³)`);
+    onAddLog(`Lote de ${q} prancha(s) ${th}x${brDec(wd)}cm x ${brDec(len)}m adicionado ao romaneio de desdobro.`);
   };
 
   const clearBlockHistory = () => {
@@ -2538,7 +2560,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       const itemProd: Product = {
         ...baseProd,
         id: 'prod_blk_' + b.thickness + 'x' + b.width + 'x' + b.length + '_' + Date.now(),
-        name: `Prancha/Bloco Serrado (${b.thickness}x${b.width}cm x ${b.length}m)`,
+        name: `Prancha/Bloco Serrado (${b.thickness}x${brDec(b.width)}cm x ${brDec(b.length)}m)`,
         unit: 'M3_BLOCO',
         price: b.price
       };
@@ -2675,12 +2697,12 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       const vol = parseCubicMeters(d, l);
       
       const prodName = isCut 
-        ? `Serviço de Corte/Desdobro no m³: Tora Ø ${d}cm x ${l}m`
-        : `Madeira em Tora Roliça Huber: Ø ${d}cm x ${l}m`;
+        ? `Serviço de Corte/Desdobro no m³: Tora Ø ${brDec(d)}cm x ${brDec(l)}m`
+        : `Madeira em Tora Roliça Huber: Ø ${brDec(d)}cm x ${brDec(l)}m`;
       
       const prodDesc = isCut
-        ? `Desdobro e serragem de toras no m³ trazidas pelo cliente. Volume: ${vol.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`
-        : `Madeira em tora cubada pela fórmula de Huber. Volume: ${vol.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`;
+        ? `Desdobro e serragem de toras no m³ trazidas pelo cliente. Volume: ${vol.toFixed(3).replace('.', ',')} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`
+        : `Madeira em tora cubada pela fórmula de Huber. Volume: ${vol.toFixed(3).replace('.', ',')} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`;
 
       const prodObj: Product = {
         id: 'prod_tora_' + Date.now(),
@@ -2700,8 +2722,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     } else if (attachTargetSource === 'history_toras') {
       newItems = calcHistory.map((h, i) => {
         const prodName = isCut 
-          ? `Serviço de Corte no m³: Tora #${calcHistory.length - i} (Ø ${h.diameter}cm x ${h.length}m)`
-          : `Tora de Madeira Huber #${calcHistory.length - i} (Ø ${h.diameter}cm x ${h.length}m)`;
+          ? `Serviço de Corte no m³: Tora #${calcHistory.length - i} (Ø ${brDec(h.diameter)}cm x ${brDec(h.length)}m)`
+          : `Tora de Madeira Huber #${calcHistory.length - i} (Ø ${brDec(h.diameter)}cm x ${brDec(h.length)}m)`;
 
         const prodObj: Product = {
           id: 'prod_tora_hist_' + h.id + '_' + i,
@@ -2709,7 +2731,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
           name: prodName,
           price: attachPriceM3,
           unit: 'M3',
-          description: `Medição individual: Diâmetro ${h.diameter}cm x Comp. ${h.length}m = ${h.volume.toFixed(3)} m³`
+          description: `Medição individual: Diâmetro ${brDec(h.diameter)}cm x Comp. ${brDec(h.length)}m = ${h.volume.toFixed(3).replace('.', ',')} m³`
         };
 
         return {
@@ -2725,11 +2747,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
           id: 'prod_blk_' + b.id + '_' + i,
           code: isCut ? 'SRV-BLK' : 'MAD-BLK',
           name: isCut
-            ? `Serviço de Desdobro de Pranchas (${b.thickness}x${b.width}cm x ${b.length}m)`
-            : `Prancha / Bloco Serrado (${b.thickness}x${b.width}cm x ${b.length}m)`,
+            ? `Serviço de Desdobro de Pranchas (${b.thickness}x${brDec(b.width)}cm x ${brDec(b.length)}m)`
+            : `Prancha / Bloco Serrado (${b.thickness}x${brDec(b.width)}cm x ${brDec(b.length)}m)`,
           price: attachPriceM3,
           unit: 'M3_BLOCO',
-          description: `${b.qty} pçs (${b.thickness}x${b.width}cm x ${b.length}m) = ${b.volumeTotal.toFixed(3)} m³`
+          description: `${pcsLbl(b.qty)} (${b.thickness}x${brDec(b.width)}cm x ${brDec(b.length)}m) = ${b.volumeTotal.toFixed(3).replace('.', ',')} m³`
         };
 
         return {
@@ -2749,8 +2771,8 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       const volTotal = volUnit * q;
       
       const prodName = isCut
-        ? `Serviço de Desdobro: ${q}x Pranchas (${th}x${wd}cm x ${len}m)`
-        : `Prancha Serrada: ${q}x (${th}x${wd}cm x ${len}m)`;
+        ? `Serviço de Desdobro: ${q}x Pranchas (${th}x${brDec(wd)}cm x ${brDec(len)}m)`
+        : `Prancha Serrada: ${q}x (${th}x${brDec(wd)}cm x ${brDec(len)}m)`;
       
       const prodObj: Product = {
         id: 'prod_blk_' + Date.now(),
@@ -2758,7 +2780,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         name: prodName,
         price: attachPriceM3,
         unit: 'M3_BLOCO',
-        description: `${q} pçs (${th}x${wd}cm x ${len}m) = ${volTotal.toFixed(3)} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`
+        description: `${pcsLbl(q)} (${th}x${brDec(wd)}cm x ${brDec(len)}m) = ${volTotal.toFixed(3).replace('.', ',')} m³ @ R$ ${attachPriceM3.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³`
       };
 
       newItems.push({
@@ -2826,7 +2848,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
           {
             timestamp: new Date().toISOString(),
             action: 'Inclusão de Cubagem de Madeira',
-            description: `Adicionado ${newItems.length} item(ns) de cubagem/corte de toras no valor de R$ ${(updatedSubtotal - existingBudgetToUpdate.subtotal).toFixed(2)}.`
+            description: `Adicionado ${newItems.length} item(ns) de cubagem/corte de toras no valor de R$ ${brNum((updatedSubtotal - existingBudgetToUpdate.subtotal))}.`
           }
         ]
       };
@@ -2979,7 +3001,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.setTextColor(120, 53, 15);
       doc.setFontSize(18);
       doc.setFont('helvetica', 'bold');
-      doc.text(`${grandTotalM3.toFixed(3)} m³`, 18, 69);
+      doc.text(`${grandTotalM3.toFixed(3).replace('.', ',')} m³`, 18, 69);
 
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'normal');
@@ -3044,14 +3066,14 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         doc.text(`#${idx + 1}`, 17, y + 4.8);
 
         doc.setFont('helvetica', 'normal');
-        doc.text(`Prancha ${it.thickness}cm × ${it.width}cm × ${it.length}m`, 32, y + 4.8);
+        doc.text(`Prancha ${brDec(it.thickness)}cm × ${brDec(it.width)}cm × ${brDec(it.length)}m`, 32, y + 4.8);
 
         doc.setTextColor(100, 116, 139);
         doc.text(`${it.qty} pç${it.qty > 1 ? 's' : ''}`, 105, y + 4.8);
 
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(146, 64, 14);
-        doc.text(`${it.volumeTotal.toFixed(3)} m³`, 125, y + 4.8);
+        doc.text(`${it.volumeTotal.toFixed(3).replace('.', ',')} m³`, 125, y + 4.8);
 
         doc.setTextColor(71, 85, 105);
         doc.setFont('helvetica', 'normal');
@@ -3076,7 +3098,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.setFontSize(8.5);
       doc.text('TOTAL DO ORÇAMENTO / ROMANEIO:', 17, y + 6);
       doc.text(`${grandTotalPcs} peças`, 105, y + 6);
-      doc.text(`${grandTotalM3.toFixed(3)} m³`, 125, y + 6);
+      doc.text(`${grandTotalM3.toFixed(3).replace('.', ',')} m³`, 125, y + 6);
       doc.setTextColor(4, 120, 87);
       doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 175, y + 6);
 
@@ -3107,7 +3129,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       const fileName = `Orcamento_Romaneio_Pranchas_${docNumber}.pdf`;
       const saved = await savePdfDoc(doc, fileName);
       triggerNotification(saved.ok ? `📄 PDF salvo: ${saved.where}` : 'PDF não foi salvo (compartilhamento cancelado).');
-      onAddLog(`PDF gerado: ${fileName} com ${grandTotalPcs} peças e ${grandTotalM3.toFixed(3)} m³.`);
+      onAddLog(`PDF gerado: ${fileName} com ${grandTotalPcs} peças e ${grandTotalM3.toFixed(3).replace('.', ',')} m³.`);
     } catch (err) {
       console.error('Erro ao gerar PDF de pranchas:', err);
       triggerNotification('Erro ao gerar PDF do romaneio.');
@@ -3215,7 +3237,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.setTextColor(49, 46, 129);
       doc.setFontSize(18);
       doc.setFont('helvetica', 'bold');
-      doc.text(`${grandTotalM3.toFixed(3)} m³`, 18, 69);
+      doc.text(`${grandTotalM3.toFixed(3).replace('.', ',')} m³`, 18, 69);
 
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'normal');
@@ -3280,14 +3302,14 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         doc.text(`#${idx + 1}`, 17, y + 4.8);
 
         doc.setFont('helvetica', 'normal');
-        doc.text(`Tora Roliça Ø ${it.diameter}cm × ${it.length}m`, 32, y + 4.8);
+        doc.text(`Tora Roliça Ø ${brDec(it.diameter)}cm × ${brDec(it.length)}m`, 32, y + 4.8);
 
         doc.setTextColor(100, 116, 139);
         doc.text('Huber', 98, y + 4.8);
 
         doc.setFont('helvetica', 'bold');
         doc.setTextColor(67, 56, 202);
-        doc.text(`${it.volume.toFixed(3)} m³`, 125, y + 4.8);
+        doc.text(`${it.volume.toFixed(3).replace('.', ',')} m³`, 125, y + 4.8);
 
         doc.setTextColor(71, 85, 105);
         doc.setFont('helvetica', 'normal');
@@ -3312,7 +3334,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       doc.setFontSize(8.5);
       doc.text('TOTAL DO ORÇAMENTO / ROMANEIO:', 17, y + 6);
       doc.text(`${grandTotalToras} tora(s)`, 98, y + 6);
-      doc.text(`${grandTotalM3.toFixed(3)} m³`, 125, y + 6);
+      doc.text(`${grandTotalM3.toFixed(3).replace('.', ',')} m³`, 125, y + 6);
       doc.setTextColor(4, 120, 87);
       doc.text(`R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 175, y + 6);
 
@@ -3343,7 +3365,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       const fileName = `Orcamento_Cubagem_Toras_${docNumber}.pdf`;
       const saved = await savePdfDoc(doc, fileName);
       triggerNotification(saved.ok ? `📄 PDF salvo: ${saved.where}` : 'PDF não foi salvo (compartilhamento cancelado).');
-      onAddLog(`Orçamento de cubagem gerado: ${fileName} com ${grandTotalToras} toras e ${grandTotalM3.toFixed(3)} m³.`);
+      onAddLog(`Orçamento de cubagem gerado: ${fileName} com ${grandTotalToras} toras e ${grandTotalM3.toFixed(3).replace('.', ',')} m³.`);
     } catch (err) {
       console.error('Erro ao gerar PDF de toras:', err);
       triggerNotification('Erro ao gerar PDF de toras.');
@@ -3407,12 +3429,12 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     msg += `--------------------------------\n`;
     msg += `*HISTÓRICO DE TORAS CORTADAS:*\n`;
     exportItems.forEach((it, idx) => {
-      msg += `*#${idx + 1} Tora Roliça* Ø${it.diameter}cm × ${it.length}m\n`;
-      msg += `   Volume: *${it.volume.toFixed(3)} m³* | Valor: *R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
+      msg += `*#${idx + 1} Tora Roliça* Ø${brDec(it.diameter)}cm × ${brDec(it.length)}m\n`;
+      msg += `   Volume: *${it.volume.toFixed(3).replace('.', ',')} m³* | Valor: *R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
     });
     msg += `--------------------------------\n`;
     msg += `🪵 *TOTAL DE TORAS:* ${grandTotalToras} tora(s)\n`;
-    msg += `📐 *METRAGEM TOTAL CUBADA:* *${grandTotalM3.toFixed(3)} m³*\n`;
+    msg += `📐 *METRAGEM TOTAL CUBADA:* *${grandTotalM3.toFixed(3).replace('.', ',')} m³*\n`;
     msg += `💵 *VALOR TOTAL FINAL:* *R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
     msg += `_Preço base: R$ ${calcProductPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³_\n`;
     msg += `_Fórmula Oficial de Huber: V = (π × D² × L) / 40.000._\n`;
@@ -3461,12 +3483,12 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     msg += `--------------------------------\n`;
     msg += `*HISTÓRICO DE PRANCHAS / BLOCOS:*\n`;
     exportItems.forEach((it, idx) => {
-      msg += `*#${idx + 1} Prancha:* ${it.thickness}cm × ${it.width}cm × ${it.length}m (${it.qty} pçs)\n`;
-      msg += `   Volume: *${it.volumeTotal.toFixed(3)} m³* | Total: *R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
+      msg += `*#${idx + 1} Prancha:* ${brDec(it.thickness)}cm × ${brDec(it.width)}cm × ${brDec(it.length)}m (${pcsLbl(it.qty)})\n`;
+      msg += `   Volume: *${it.volumeTotal.toFixed(3).replace('.', ',')} m³* | Total: *R$ ${it.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
     });
     msg += `--------------------------------\n`;
     msg += `🪵 *TOTAL DE PEÇAS:* ${grandTotalPcs} peça(s)\n`;
-    msg += `📐 *METRAGEM TOTAL CUBADA:* *${grandTotalM3.toFixed(3)} m³*\n`;
+    msg += `📐 *METRAGEM TOTAL CUBADA:* *${grandTotalM3.toFixed(3).replace('.', ',')} m³*\n`;
     msg += `💵 *VALOR TOTAL FINAL:* *R$ ${grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}*\n`;
     msg += `_Preço base: R$ ${blockCalcPrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m³_\n`;
     msg += `_Fórmula M³ Bloco: V = (Espessura cm × Largura cm × Comprimento m) / 10.000._\n`;
@@ -3548,7 +3570,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                 >
                   -
                 </button>
-                <input 
+                <NumInput 
                   type="number" 
                   value={blockCalcThickness} 
                   onChange={(e) => setBlockCalcThickness(e.target.value)}
@@ -3572,7 +3594,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                     onClick={() => setBlockCalcThickness(String(thVal))}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold border shrink-0 transition-all ${curTh === thVal ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm' : 'bg-neutral-900 text-zinc-300 border-neutral-800 hover:text-white'}`}
                   >
-                    {thVal}cm
+                    {brDec(thVal)}cm
                   </button>
                 ))}
               </div>
@@ -3591,7 +3613,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                 >
                   -
                 </button>
-                <input 
+                <NumInput 
                   type="number" 
                   value={blockCalcWidth} 
                   onChange={(e) => setBlockCalcWidth(e.target.value)}
@@ -3615,7 +3637,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                     onClick={() => setBlockCalcWidth(String(wdVal))}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold border shrink-0 transition-all ${curWd === wdVal ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm' : 'bg-neutral-900 text-zinc-300 border-neutral-800 hover:text-white'}`}
                   >
-                    {wdVal}cm
+                    {brDec(wdVal)}cm
                   </button>
                 ))}
               </div>
@@ -3634,7 +3656,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                 >
                   -
                 </button>
-                <input 
+                <NumInput 
                   type="number" 
                   step="0.1"
                   value={blockCalcLength} 
@@ -3659,7 +3681,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                     onClick={() => setBlockCalcLength(String(lenVal))}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold border shrink-0 transition-all ${curLen === lenVal ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm' : 'bg-neutral-900 text-zinc-300 border-neutral-800 hover:text-white'}`}
                   >
-                    {lenVal}m
+                    {brDec(lenVal)}m
                   </button>
                 ))}
               </div>
@@ -3678,7 +3700,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                 >
                   -
                 </button>
-                <input 
+                <NumInput 
                   type="number" 
                   value={blockCalcQty} 
                   onChange={(e) => setBlockCalcQty(e.target.value)}
@@ -3702,7 +3724,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                     onClick={() => setBlockCalcQty(String(qVal))}
                     className={`px-2.5 py-1 rounded-lg text-xs font-mono font-bold border shrink-0 transition-all ${curQty === qVal ? 'bg-amber-500 text-neutral-950 border-amber-400 shadow-sm' : 'bg-neutral-900 text-zinc-300 border-neutral-800 hover:text-white'}`}
                   >
-                    {qVal} pçs
+                    {pcsLbl(qVal)}
                   </button>
                 ))}
               </div>
@@ -3726,7 +3748,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
               </label>
               <div className="flex items-center gap-2">
                 <span className="text-zinc-400 font-black text-sm font-mono">R$</span>
-                <input 
+                <NumInput 
                   type="number" 
                   value={blockCalcPrice} 
                   onChange={(e) => setBlockCalcPrice(parseFloat(e.target.value) || 0)}
@@ -3751,17 +3773,17 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                   </div>
                   <span className="text-xs text-zinc-300 font-medium block mt-1">
                     {totalVol > 0 
-                      ? `${curQty} peça${curQty > 1 ? 's' : ''} (${unitVol.toFixed(3)} m³/peça)` 
+                      ? `${curQty} peça${curQty > 1 ? 's' : ''} (${unitVol.toFixed(3).replace('.', ',')} m³/peça)` 
                       : 'Aguardando dimensões da peça'}
                   </span>
                 </div>
                 <div className="mt-3">
                   <strong className="text-amber-400 font-mono text-3xl sm:text-4xl lg:text-5xl font-black block tracking-tight drop-shadow-md">
-                    {totalVol.toFixed(3)} m³
+                    {totalVol.toFixed(3).replace('.', ',')} m³
                   </strong>
                   <span className="text-xs text-amber-200/90 font-mono font-bold block mt-1.5">
                     {totalVol > 0 
-                      ? `${curTh}cm (esp) × ${curWd}cm (larg) × ${curLen}m (comp)` 
+                      ? `${brDec(curTh)}cm (esp) × ${brDec(curWd)}cm (larg) × ${brDec(curLen)}m (comp)` 
                       : 'Preencha espessura, largura e comprimento'}
                   </span>
                 </div>
@@ -3799,7 +3821,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
               return (
                 <div className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                   <span className="text-zinc-300 font-bold flex items-center gap-1.5">
-                    <span>🚛</span> Peso Estimado: <strong className="text-amber-400">~{(loadEst.estimatedKg).toLocaleString('pt-BR')} kg</strong> ({loadEst.estimatedTons.toFixed(2)} ton)
+                    <span>🚛</span> Peso Estimado: <strong className="text-amber-400">~{(loadEst.estimatedKg).toLocaleString('pt-BR')} kg</strong> ({loadEst.estimatedTons.toFixed(2).replace('.', ',')} ton)
                   </span>
                   <span className="bg-amber-500/15 text-amber-300 border border-amber-500/30 px-2.5 py-0.5 rounded-lg font-bold">
                     {loadEst.recommendedVehicle} • {loadEst.capacityHint}
@@ -3829,7 +3851,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
               <PlusCircle className="w-4 h-4 stroke-[2.5]" />
               <span>Guardar no Romaneio</span>
               {curQty > 0 && totalVol > 0 && (
-                <span className="font-mono bg-amber-950 text-amber-200 text-xs px-2 py-0.5 rounded-md">({curQty} pçs)</span>
+                <span className="font-mono bg-amber-950 text-amber-200 text-xs px-2 py-0.5 rounded-md">({pcsLbl(curQty)})</span>
               )}
             </button>
 
@@ -3861,7 +3883,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                   Total: R$ {historyTotalVal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
                 <span className="text-xs font-mono text-amber-300 font-bold mt-0.5">
-                  {historyTotalPcs} pçs | {historyTotalVol.toFixed(3)} m³
+                  {pcsLbl(historyTotalPcs)} | {historyTotalVol.toFixed(3).replace('.', ',')} m³
                 </span>
               </div>
             </div>
@@ -3875,11 +3897,11 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
                       <span className="text-amber-500 font-black text-xs">#{blockCalcHistory.length - index}</span>
                       <span className="text-zinc-100 font-black">{item.qty}x Pranchas</span>
                       <span className="text-amber-300 font-extrabold bg-neutral-950 px-2 py-0.5 rounded border border-neutral-800">
-                        {item.thickness}×{item.width}cm × {item.length}m
+                        {item.thickness}×{brDec(item.width)}cm × {brDec(item.length)}m
                       </span>
                     </div>
                     <span className="text-xs text-zinc-400">
-                      Volume: <strong className="text-zinc-200 font-bold">{item.volumeTotal.toFixed(3)} m³</strong> ({item.volumeUnit.toFixed(3)} m³/pç) @ R$ {item.price}/m³
+                      Volume: <strong className="text-zinc-200 font-bold">{item.volumeTotal.toFixed(3).replace('.', ',')} m³</strong> ({item.volumeUnit.toFixed(3).replace('.', ',')} m³/pç) @ R$ {item.price}/m³
                     </span>
                   </div>
                   <div className="flex items-center gap-3">
@@ -4075,7 +4097,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
         return item.width === dims.width && item.length === dims.length && (dims.thickness ? item.thickness === dims.thickness : true);
       });
 
-      triggerNotification(`Adicionado: ${finalQty} pçs de ${prod.name} (${itemCalc.specDescription})`);
+      triggerNotification(`Adicionado: ${pcsLbl(finalQty)} de ${prod.name} (${itemCalc.specDescription})`);
 
       if (existsIdx > -1) {
         return prev.map((item, i) => {
@@ -4468,7 +4490,7 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
     if (it.unit === 'M3' && it.diameter && it.length) {
       const v = parseCubicMeters(it.diameter, it.length);
       const pcs = Math.round(it.quantity / (v || 1));
-      return { qty: `${pcs} tora${pcs > 1 ? 's' : ''}`, measures: `Ø${it.diameter}cm × ${fmt(it.length)}m • ${it.quantity.toFixed(3).replace('.', ',')} m³`, total: it.price * it.quantity };
+      return { qty: `${pcs} tora${pcs > 1 ? 's' : ''}`, measures: `Ø${brDec(it.diameter)}cm × ${fmt(it.length)}m • ${it.quantity.toFixed(3).replace('.', ',')} m³`, total: it.price * it.quantity };
     }
     if (it.unit === 'M3_BLOCO' && it.thickness && it.width && it.length) {
       const v = (it.thickness * it.width * it.length) / 10000;
@@ -5657,28 +5679,28 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       if (it.unit === 'M3' && it.diameter && it.length) {
         const singleVol = parseCubicMeters(it.diameter, it.length);
         const pcs = Math.round(it.quantity / (singleVol || 1));
-        qtyDisplay = `${pcs} pçs (Ø${it.diameter}cm x ${it.length}m = ${it.quantity.toFixed(3)}m³)`;
+        qtyDisplay = `${pcsLbl(pcs)} (Ø${brDec(it.diameter)}cm x ${brDec(it.length)}m = ${it.quantity.toFixed(3).replace('.', ',')}m³)`;
         rowTotal = it.price * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m³`;
       } else if (it.unit === 'M3_BLOCO' && it.thickness && it.width && it.length) {
         const singleVol = (it.thickness * it.width * it.length) / 10000;
-        qtyDisplay = `${it.quantity} pçs Bloco (${it.thickness}x${it.width}cm x ${it.length}m = ${(singleVol * it.quantity).toFixed(3)}m³)`;
+        qtyDisplay = `${pcsLbl(it.quantity)} Bloco (${it.thickness}x${brDec(it.width)}cm x ${brDec(it.length)}m = ${(singleVol * it.quantity).toFixed(3).replace('.', ',')}m³)`;
         rowTotal = singleVol * it.price * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m³`;
       } else if ((it.unit === 'TABUA' || it.unit === 'PRANCHA') && it.width && it.length) {
-        qtyDisplay = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+        qtyDisplay = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
         rowTotal = it.width * it.price * it.length * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')} cm/m`;
       } else if (it.unit === 'M' && it.length) {
-        qtyDisplay = `${it.quantity} pçs (${it.width ? `${it.width}cm larg x ` : ''}${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+        qtyDisplay = `${pcsLbl(it.quantity)} (${it.width ? `${brDec(it.width)}cm larg x ` : ''}${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
         rowTotal = it.price * it.length * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m`;
       } else if (it.width && it.length) {
-        qtyDisplay = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+        qtyDisplay = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
         rowTotal = it.price * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/${it.unit}`;
       } else {
-        qtyDisplay = `${it.quantity} pçs`;
+        qtyDisplay = `${pcsLbl(it.quantity)}`;
         rowTotal = it.price * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/${it.unit}`;
       }
@@ -6044,28 +6066,28 @@ export default function MainApp({ onAddLog = () => {}, onOpenPresentation, isPre
       if (it.unit === 'M3' && it.diameter && it.length) {
         const singleVol = parseCubicMeters(it.diameter, it.length);
         const pcs = Math.round(it.quantity / (singleVol || 1));
-        qtyDisplay = `${pcs} pçs (Ø${it.diameter}cm x ${it.length}m = ${it.quantity.toFixed(3)}m³)`;
+        qtyDisplay = `${pcsLbl(pcs)} (Ø${brDec(it.diameter)}cm x ${brDec(it.length)}m = ${it.quantity.toFixed(3).replace('.', ',')}m³)`;
         rowTotal = it.price * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m³`;
       } else if (it.unit === 'M3_BLOCO' && it.thickness && it.width && it.length) {
         const singleVol = (it.thickness * it.width * it.length) / 10000;
-        qtyDisplay = `${it.quantity} pçs Bloco (${it.thickness}x${it.width}cm x ${it.length}m = ${(singleVol * it.quantity).toFixed(3)}m³)`;
+        qtyDisplay = `${pcsLbl(it.quantity)} Bloco (${it.thickness}x${brDec(it.width)}cm x ${brDec(it.length)}m = ${(singleVol * it.quantity).toFixed(3).replace('.', ',')}m³)`;
         rowTotal = singleVol * it.price * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m³`;
       } else if ((it.unit === 'TABUA' || it.unit === 'PRANCHA') && it.width && it.length) {
-        qtyDisplay = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+        qtyDisplay = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
         rowTotal = it.width * it.price * it.length * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')} cm/m`;
       } else if (it.unit === 'M' && it.length) {
-        qtyDisplay = `${it.quantity} pçs (${it.width ? `${it.width}cm larg x ` : ''}${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+        qtyDisplay = `${pcsLbl(it.quantity)} (${it.width ? `${brDec(it.width)}cm larg x ` : ''}${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
         rowTotal = it.price * it.length * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m`;
       } else if (it.width && it.length) {
-        qtyDisplay = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+        qtyDisplay = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
         rowTotal = it.price * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/${it.unit}`;
       } else {
-        qtyDisplay = `${it.quantity} pçs`;
+        qtyDisplay = `${pcsLbl(it.quantity)}`;
         rowTotal = it.price * it.quantity;
         priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/${it.unit}`;
       }
@@ -6504,7 +6526,7 @@ ${itemRows}
                 </AnimatePresence>
               </div>
               
-              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.09</span>
+              <span className="text-[9px] text-zinc-600 font-mono mt-16">Versão 1.10</span>
             </div>
           </motion.div>
         )}
@@ -7603,8 +7625,8 @@ ${itemRows}
                     }
                     return p;
                   }));
-                  onAddLog(`Markup aplicado: R$ ${priceM3.toFixed(2)}/m³ atualizado nas calculadoras e ${updatedCount} item(ns) m³ do catálogo.`);
-                  triggerNotification(`✅ R$ ${priceM3.toFixed(2)}/m³ aplicado às calculadoras e catálogo!`);
+                  onAddLog(`Markup aplicado: R$ ${brNum(priceM3)}/m³ atualizado nas calculadoras e ${updatedCount} item(ns) m³ do catálogo.`);
+                  triggerNotification(`✅ R$ ${brNum(priceM3)}/m³ aplicado às calculadoras e catálogo!`);
                 }}
                 onStartNewBudget={startNewBudget}
                 onNavigateToTab={(tabId) => {
@@ -7770,13 +7792,13 @@ ${itemRows}
                 <div className="bg-neutral-950 border border-neutral-800/80 rounded-xl p-2.5 flex flex-col">
                   <span className="text-[9px] uppercase tracking-wider text-emerald-500 font-bold">Com Pedidos</span>
                   <span className="text-base font-black text-emerald-400 font-mono mt-0.5">
-                    {clients.filter(c => (c.totalSpent || 0) > 0 || budgets.some(b => b.clientId === c.id)).length}
+                    {clients.filter(c => spentOf(c.id) > 0 || budgets.some(b => b.clientId === c.id)).length}
                   </span>
                 </div>
                 <div className="bg-neutral-950 border border-neutral-800/80 rounded-xl p-2.5 flex flex-col">
                   <span className="text-[9px] uppercase tracking-wider text-amber-500 font-bold">Total Faturado</span>
                   <span className="text-xs font-black text-amber-400 font-mono mt-1 truncate">
-                    R$ {clients.reduce((acc, c) => acc + (c.totalSpent || 0), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                    R$ {clients.reduce((acc, c) => acc + spentOf(c.id), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </span>
                 </div>
               </div>
@@ -7823,7 +7845,7 @@ ${itemRows}
                           : 'bg-neutral-950 border-neutral-800 text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
-                      Com Compras ({clients.filter(c => (c.totalSpent || 0) > 0).length})
+                      Com Compras ({clients.filter(c => spentOf(c.id) > 0).length})
                     </button>
                   </div>
 
@@ -7880,7 +7902,7 @@ ${itemRows}
                     if (!matchQuery) return false;
 
                     if (clientFilter === 'with_orders') {
-                      return (c.totalSpent || 0) > 0 || budgets.some(b => b.clientId === c.id);
+                      return spentOf(c.id) > 0 || budgets.some(b => b.clientId === c.id);
                     }
                     return true;
                   });
@@ -7888,7 +7910,7 @@ ${itemRows}
                   if (clientSort === 'recent') {
                     filtered = [...filtered].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
                   } else if (clientSort === 'spent') {
-                    filtered = [...filtered].sort((a, b) => (b.totalSpent || 0) - (a.totalSpent || 0));
+                    filtered = [...filtered].sort((a, b) => spentOf(b.id) - spentOf(a.id));
                   } else if (clientSort === 'name') {
                     filtered = [...filtered].sort((a, b) => a.name.localeCompare(b.name));
                   }
@@ -7948,7 +7970,7 @@ ${itemRows}
                             </div>
                           </div>
                           <span className="text-[10px] text-zinc-500 font-mono font-bold bg-neutral-900 border border-neutral-800/40 px-1.5 py-0.5 rounded shrink-0">
-                            {c.createdAt}
+                            {fmtDateBR(c.createdAt)}
                           </span>
                         </div>
 
@@ -7960,22 +7982,22 @@ ${itemRows}
                           </div>
                           <div className="flex items-center gap-1.5 font-mono text-zinc-300">
                             <Phone className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                            <span>{c.phone || '(00) 00000-0000'}</span>
+                            <span>{c.phone || 'sem telefone'}</span>
                           </div>
                         </div>
 
                         {/* Financial summary & Action buttons */}
-                        <div className="flex items-center justify-between mt-3 pt-2 border-t border-neutral-900">
-                          <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mt-3 pt-2 border-t border-neutral-900">
+                          <div className="flex items-center gap-2 whitespace-nowrap">
                             <span className="text-[10px] text-zinc-400 font-mono bg-neutral-900 px-2 py-0.5 rounded border border-neutral-850">
                               {clientBudgets.length} {clientBudgets.length === 1 ? 'orçamento' : 'orçamentos'}
                             </span>
                             <span className="text-[11px] font-black text-emerald-400 font-mono">
-                              R$ {(c.totalSpent || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              R$ {spentOf(c.id).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
 
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 ml-auto">
                             {/* Direct WhatsApp button */}
                             {c.whatsapp && (
                               <button
@@ -8449,7 +8471,7 @@ ${itemRows}
                           </div>
                         </div>
                         <span className="text-[9px] text-zinc-500 font-mono font-bold bg-neutral-900 border border-neutral-800/40 px-1.5 py-0.5 rounded">
-                          {selectedClient.createdAt}
+                          {fmtDateBR(selectedClient.createdAt)}
                         </span>
                       </div>
 
@@ -8587,7 +8609,7 @@ ${itemRows}
                           <div>
                             <span className="text-[8px] uppercase text-emerald-400 block font-black tracking-wider">Total Acumulado de Compras</span>
                             <span className="font-mono text-xs font-black text-zinc-200">
-                              R$ {(selectedClient.totalSpent || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              R$ {spentOf(selectedClient.id).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
                           <Users className="w-4 h-4 text-emerald-500" />
@@ -8809,7 +8831,7 @@ ${itemRows}
                               >
                                 -
                               </button>
-                              <input 
+                              <NumInput 
                                 type="number" 
                                 value={calcLength} 
                                 onChange={(e) => handleCubicCalcChange(calcDiameter, e.target.value, calcProductPrice)}
@@ -8836,7 +8858,7 @@ ${itemRows}
                                   onClick={() => handleCubicCalcChange(calcDiameter, preset, calcProductPrice)}
                                   className={`px-3 py-1 text-xs rounded-lg transition-all shrink-0 font-mono font-bold border ${calcLength === preset ? 'bg-indigo-600 border-indigo-400 text-white shadow-sm' : 'bg-neutral-900 border-neutral-800 text-zinc-300 hover:text-white'}`}
                                 >
-                                  {preset}m
+                                  {brDec(preset)}m
                                 </button>
                               ))}
                             </div>
@@ -8856,7 +8878,7 @@ ${itemRows}
                               >
                                 -
                               </button>
-                              <input 
+                              <NumInput 
                                 type="number" 
                                 value={calcDiameter} 
                                 onChange={(e) => handleCubicCalcChange(e.target.value, calcLength, calcProductPrice)}
@@ -8883,7 +8905,7 @@ ${itemRows}
                                   onClick={() => handleCubicCalcChange(preset, calcLength, calcProductPrice)}
                                   className={`px-3 py-1 text-xs rounded-lg transition-all shrink-0 font-mono font-bold border ${calcDiameter === preset ? 'bg-indigo-600 border-indigo-400 text-white shadow-sm' : 'bg-neutral-900 border-neutral-800 text-zinc-300 hover:text-white'}`}
                                 >
-                                  {preset}cm
+                                  {brDec(preset)}cm
                                 </button>
                               ))}
                             </div>
@@ -8905,7 +8927,7 @@ ${itemRows}
                             <label className="text-xs text-zinc-300 font-bold uppercase tracking-wide block">Preço do Metro Cúbico (R$ / m³)</label>
                             <div className="flex items-center gap-2">
                               <span className="text-zinc-400 font-black text-sm font-mono">R$</span>
-                              <input 
+                              <NumInput 
                                 type="number" 
                                 value={calcProductPrice} 
                                 onChange={(e) => {
@@ -8939,11 +8961,11 @@ ${itemRows}
                               </div>
                               <div className="mt-3">
                                 <strong className="text-indigo-300 font-mono text-3xl sm:text-4xl lg:text-5xl font-black block tracking-tight drop-shadow-md">
-                                  {calcResult.toFixed(3)} m³
+                                  {calcResult.toFixed(3).replace('.', ',')} m³
                                 </strong>
                                 <span className="text-xs text-indigo-200/90 font-mono font-bold block mt-1.5">
                                   {calcResult > 0 
-                                    ? `Ø ${calcDiameter}cm (diâm. meio) × ${calcLength}m (comp)` 
+                                    ? `Ø ${brDec(calcDiameter)}cm (diâm. meio) × ${brDec(calcLength)}m (comp)` 
                                     : 'Preencha o diâmetro e comprimento'}
                                 </span>
                               </div>
@@ -8981,7 +9003,7 @@ ${itemRows}
                             return (
                               <div className="bg-neutral-900/90 border border-neutral-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
                                 <span className="text-zinc-300 font-bold flex items-center gap-1.5">
-                                  <span>🚛</span> Peso Estimado: <strong className="text-indigo-300">~{loadEst.estimatedKg.toLocaleString('pt-BR')} kg</strong> ({loadEst.estimatedTons.toFixed(2)} ton)
+                                  <span>🚛</span> Peso Estimado: <strong className="text-indigo-300">~{loadEst.estimatedKg.toLocaleString('pt-BR')} kg</strong> ({loadEst.estimatedTons.toFixed(2).replace('.', ',')} ton)
                                 </span>
                                 <span className="bg-indigo-500/15 text-indigo-300 border border-indigo-500/30 px-2.5 py-0.5 rounded-lg font-bold">
                                   {loadEst.recommendedVehicle} • {loadEst.capacityHint}
@@ -9045,7 +9067,7 @@ ${itemRows}
                                   Total: R$ {totalReaisStable.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                                 </span>
                                 <span className="text-xs font-mono text-indigo-300 font-bold mt-0.5">
-                                  {totalM3.toFixed(3)} m³ total
+                                  {totalM3.toFixed(3).replace('.', ',')} m³ total
                                 </span>
                               </div>
                             </div>
@@ -9055,8 +9077,8 @@ ${itemRows}
                                 <div key={h.id} className="flex justify-between items-center text-xs sm:text-sm bg-neutral-900 p-3.5 rounded-xl border border-neutral-800 font-mono shadow-sm hover:border-indigo-900/50 transition-colors">
                                   <div className="flex items-center gap-2 flex-wrap">
                                     <span className="text-zinc-500 text-xs font-sans font-bold">#{calcHistory.length - i}</span>
-                                    <span className="text-zinc-100 font-bold">Ø{h.diameter}cm × {h.length}m</span>
-                                    <span className="text-indigo-300 font-bold bg-neutral-950 px-2 py-0.5 rounded border border-neutral-800">({h.volume.toFixed(3)} m³)</span>
+                                    <span className="text-zinc-100 font-bold">Ø{brDec(h.diameter)}cm × {brDec(h.length)}m</span>
+                                    <span className="text-indigo-300 font-bold bg-neutral-950 px-2 py-0.5 rounded border border-neutral-800">({h.volume.toFixed(3).replace('.', ',')} m³)</span>
                                   </div>
                                   <div className="flex items-center gap-3">
                                     <span className="text-emerald-400 font-black text-sm sm:text-base">R$ {h.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
@@ -9233,7 +9255,7 @@ ${itemRows}
                       </div>
 
                       {/* View Mode Toggle: Cards vs Table */}
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <div className="flex items-center bg-neutral-900 border border-neutral-800 rounded-lg p-0.5">
                           <button
                             type="button"
@@ -9299,7 +9321,7 @@ ${itemRows}
                         <span>📈 Reajuste em Lote ({catalogCategoryFilter === 'all' ? 'Todos' : WOOD_CATEGORY_INFO[catalogCategoryFilter].shortLabel}):</span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <input
+                        <NumInput
                           type="number"
                           step="1"
                           value={bulkAdjustPercent}
@@ -9383,9 +9405,9 @@ ${itemRows}
                                 </td>
                                 <td className="py-2.5 px-2 font-mono text-[10px] text-zinc-400">{p.unit}</td>
                                 <td className="py-2.5 px-3 font-mono text-[10px] text-zinc-400">
-                                  {p.thickness && p.width ? `${p.thickness}x${p.width}cm` : ''}
-                                  {p.diameter ? `Ø${p.diameter}cm` : ''}
-                                  {p.length ? ` • ${p.length}m` : ''}
+                                  {p.thickness && p.width ? `${p.thickness}x${brDec(p.width)}cm` : ''}
+                                  {p.diameter ? `Ø${brDec(p.diameter)}cm` : ''}
+                                  {p.length ? ` • ${brDec(p.length)}m` : ''}
                                 </td>
                                 <td className="py-2.5 px-3 text-right font-mono font-bold text-amber-400">
                                   R$ {p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -9485,7 +9507,7 @@ ${itemRows}
                                   {inlineEditingProductId === p.id ? (
                                     <div className="flex items-center gap-1 bg-neutral-900 p-1 rounded-xl border border-amber-500 shadow-md">
                                       <span className="text-[10px] text-zinc-400 font-mono font-bold pl-1">R$</span>
-                                      <input
+                                      <NumInput
                                         type="number"
                                         step="0.01"
                                         autoFocus
@@ -9565,7 +9587,7 @@ ${itemRows}
                                     </div>
                                     <div>
                                       <label className="text-[9px] font-bold text-zinc-400 uppercase block mb-0.5">Preço Unitário (R$)</label>
-                                      <input
+                                      <NumInput
                                         type="number"
                                         step="0.01"
                                         value={quickEditPrice}
@@ -9581,7 +9603,7 @@ ${itemRows}
                                       {p.unit === 'M3' ? (
                                         <div>
                                           <label className="text-[9px] font-bold text-zinc-400 uppercase block mb-0.5">Diâmetro (cm)</label>
-                                          <input
+                                          <NumInput
                                             type="number"
                                             step="0.5"
                                             value={quickEditDiameter}
@@ -9592,7 +9614,7 @@ ${itemRows}
                                       ) : (
                                         <div>
                                           <label className="text-[9px] font-bold text-zinc-400 uppercase block mb-0.5">Espessura (cm)</label>
-                                          <input
+                                          <NumInput
                                             type="number"
                                             step="0.5"
                                             value={quickEditThickness}
@@ -9603,7 +9625,7 @@ ${itemRows}
                                       )}
                                       <div>
                                         <label className="text-[9px] font-bold text-zinc-400 uppercase block mb-0.5">Largura (cm)</label>
-                                        <input
+                                        <NumInput
                                           type="number"
                                           step="0.5"
                                           disabled={p.unit === 'M3' || p.unit === 'M'}
@@ -9614,7 +9636,7 @@ ${itemRows}
                                       </div>
                                       <div>
                                         <label className="text-[9px] font-bold text-zinc-400 uppercase block mb-0.5">Comprim. (m)</label>
-                                        <input
+                                        <NumInput
                                           type="number"
                                           step="0.1"
                                           value={quickEditLength}
@@ -9928,7 +9950,7 @@ ${itemRows}
                       {newMeasureUnit === 'M3' ? 'Diâmetro (cm)' : 'Espessura (cm)'}
                       {(newMeasureUnit === 'UN' || newMeasureUnit === 'HORA' || newMeasureUnit === 'M2' || newMeasureUnit === 'KG' || newMeasureUnit === 'TON' || newMeasureUnit === 'DIARIA' || newMeasureUnit === 'ST') && ' (Opcional)'}
                     </label>
-                    <input
+                    <NumInput
                       type="number"
                       value={newMeasureThickness}
                       onChange={(e) => setNewMeasureThickness(e.target.value)}
@@ -9941,7 +9963,7 @@ ${itemRows}
                       Largura (cm)
                       {newMeasureUnit === 'M3' || newMeasureUnit === 'M' || newMeasureUnit === 'HORA' || newMeasureUnit === 'KG' || newMeasureUnit === 'TON' || newMeasureUnit === 'DIARIA' || newMeasureUnit === 'ST' ? ' (N/A)' : newMeasureUnit === 'UN' || newMeasureUnit === 'M2' || newMeasureUnit === 'MIL' ? ' (Opcional)' : ''}
                     </label>
-                    <input
+                    <NumInput
                       type="number"
                       value={newMeasureWidth}
                       onChange={(e) => setNewMeasureWidth(e.target.value)}
@@ -9955,7 +9977,7 @@ ${itemRows}
                       Comp. (m)
                       {(newMeasureUnit === 'UN' || newMeasureUnit === 'HORA' || newMeasureUnit === 'M2' || newMeasureUnit === 'KG' || newMeasureUnit === 'TON' || newMeasureUnit === 'DIARIA' || newMeasureUnit === 'ST' || newMeasureUnit === 'MIL') && ' (Opcional)'}
                     </label>
-                    <input
+                    <NumInput
                       type="number"
                       step="0.1"
                       placeholder="Ex: 3.0"
@@ -9992,7 +10014,7 @@ ${itemRows}
                   </label>
                   <div className="flex items-center gap-2">
                     <span className="text-zinc-500 font-black text-xs font-mono">R$</span>
-                    <input
+                    <NumInput
                       type="number"
                       value={newMeasurePrice}
                       onChange={(e) => setNewMeasurePrice(e.target.value)}
@@ -10014,44 +10036,44 @@ ${itemRows}
                   if (newMeasureUnit === 'M3') {
                     singleVol = parseCubicMeters(th, len);
                     singlePrice = singleVol * priceVal;
-                    formulaDesc = `Volume Huber (Ø${th}cm x ${len}m) = ${singleVol.toFixed(4)} m³. Preço: ${singleVol.toFixed(4)} * R$ ${priceVal} = R$ ${singlePrice.toFixed(2)}`;
+                    formulaDesc = `Volume Huber (Ø${brDec(th)}cm x ${brDec(len)}m) = ${singleVol.toFixed(4).replace('.', ',')} m³. Preço: ${singleVol.toFixed(4)} * R$ ${priceVal} = R$ ${brNum(singlePrice)}`;
                   } else if (newMeasureUnit === 'M3_BLOCO') {
                     singleVol = (th * wd * len) / 10000;
                     singlePrice = singleVol * priceVal;
-                    formulaDesc = `Volume Bloco Prático (${th}cm x ${wd}cm x ${len}m) = ${singleVol.toFixed(4)} m³. Preço por m³: ${singleVol.toFixed(4)} * R$ ${priceVal} = R$ ${singlePrice.toFixed(2)}`;
+                    formulaDesc = `Volume Bloco Prático (${brDec(th)}cm x ${brDec(wd)}cm x ${brDec(len)}m) = ${singleVol.toFixed(4).replace('.', ',')} m³. Preço por m³: ${singleVol.toFixed(4)} * R$ ${priceVal} = R$ ${brNum(singlePrice)}`;
                   } else if (newMeasureUnit === 'TABUA' || newMeasureUnit === 'PRANCHA') {
                     singleVol = (th * wd * len) / 10000;
                     singlePrice = wd * priceVal * len;
-                    formulaDesc = `Largura ${wd}cm * Preço R$ ${priceVal} * Comprimento ${len}m = R$ ${singlePrice.toFixed(2)}`;
+                    formulaDesc = `Largura ${brDec(wd)}cm * Preço R$ ${priceVal} * Comprimento ${brDec(len)}m = R$ ${brNum(singlePrice)}`;
                   } else if (newMeasureUnit === 'M') {
                     singleVol = (th * wd * len) / 10000;
                     singlePrice = len * priceVal;
-                    formulaDesc = `Comprimento ${len}m * Preço R$ ${priceVal} = R$ ${singlePrice.toFixed(2)}`;
+                    formulaDesc = `Comprimento ${brDec(len)}m * Preço R$ ${priceVal} = R$ ${brNum(singlePrice)}`;
                   } else if (newMeasureUnit === 'HORA') {
                     singlePrice = priceVal;
-                    formulaDesc = `Taxa Horária: R$ ${priceVal.toFixed(2)}/h`;
+                    formulaDesc = `Taxa Horária: R$ ${brNum(priceVal)}/h`;
                   } else if (newMeasureUnit === 'M2') {
                     singlePrice = priceVal;
-                    formulaDesc = `Valor por Metro Quadrado = R$ ${priceVal.toFixed(2)}/m²`;
+                    formulaDesc = `Valor por Metro Quadrado = R$ ${brNum(priceVal)}/m²`;
                   } else if (newMeasureUnit === 'MIL') {
                     singlePrice = priceVal / 1000;
-                    formulaDesc = `Milheiro: R$ ${priceVal.toFixed(2)} / 1.000 pçs (Cada peça individual custa R$ ${singlePrice.toFixed(3)})`;
+                    formulaDesc = `Milheiro: R$ ${brNum(priceVal)} / 1.000 pçs (Cada peça individual custa R$ ${singlePrice.toFixed(3)})`;
                   } else if (newMeasureUnit === 'ST') {
                     singlePrice = priceVal;
-                    formulaDesc = `Metro Estéreo: R$ ${priceVal.toFixed(2)} / st`;
+                    formulaDesc = `Metro Estéreo: R$ ${brNum(priceVal)} / st`;
                   } else if (newMeasureUnit === 'KG') {
                     singlePrice = priceVal;
-                    formulaDesc = `Valor por Quilograma = R$ ${priceVal.toFixed(2)}/kg`;
+                    formulaDesc = `Valor por Quilograma = R$ ${brNum(priceVal)}/kg`;
                   } else if (newMeasureUnit === 'TON') {
                     singlePrice = priceVal;
-                    formulaDesc = `Valor por Tonelada = R$ ${priceVal.toFixed(2)}/ton`;
+                    formulaDesc = `Valor por Tonelada = R$ ${brNum(priceVal)}/ton`;
                   } else if (newMeasureUnit === 'DIARIA') {
                     singlePrice = priceVal;
-                    formulaDesc = `Valor da Diária = R$ ${priceVal.toFixed(2)}/diária`;
+                    formulaDesc = `Valor da Diária = R$ ${brNum(priceVal)}/diária`;
                   } else if (newMeasureUnit === 'UN') {
                     singleVol = (th * wd * len) / 10000;
                     singlePrice = priceVal;
-                    formulaDesc = `Valor Unitário Fixo = R$ ${priceVal.toFixed(2)}`;
+                    formulaDesc = `Valor Unitário Fixo = R$ ${brNum(priceVal)}`;
                   }
 
                   const previewCatInfo = WOOD_CATEGORY_INFO[(newMeasureCategory as WoodCategoryType)] || WOOD_CATEGORY_INFO.pecas;
@@ -10067,7 +10089,7 @@ ${itemRows}
                         <div className="grid grid-cols-2 gap-3 border-t border-neutral-900 pt-1.5">
                           <div>
                             <span className="text-[9px] text-zinc-500 uppercase block font-bold">Vol. Unitário</span>
-                            <span className="text-xs font-mono text-indigo-400 font-black">{singleVol > 0 ? `${singleVol.toFixed(4)} m³` : 'N/A'}</span>
+                            <span className="text-xs font-mono text-indigo-400 font-black">{singleVol > 0 ? `${singleVol.toFixed(4).replace('.', ',')} m³` : 'N/A'}</span>
                           </div>
                           <div className="text-right">
                             <span className="text-[9px] text-zinc-500 uppercase block font-bold">Preço de 1 Peça</span>
@@ -10105,11 +10127,11 @@ ${itemRows}
 
                           <div className="flex flex-wrap gap-2 text-[10px] text-zinc-400 font-mono border-t border-neutral-850 pt-1.5">
                             {newMeasureUnit === 'M3' ? (
-                              <span>Ø {th} cm x {len}m</span>
+                              <span>Ø {th} cm x {brDec(len)}m</span>
                             ) : th > 0 || wd > 0 ? (
-                              <span>{th}x{wd} cm {len > 0 ? `x ${len}m` : ''}</span>
+                              <span>{th}x{wd} cm {len > 0 ? `x ${brDec(len)}m` : ''}</span>
                             ) : null}
-                            {singleVol > 0 && <span className="text-indigo-400">({singleVol.toFixed(4)} m³/pç)</span>}
+                            {singleVol > 0 && <span className="text-indigo-400">({singleVol.toFixed(4).replace('.', ',')} m³/pç)</span>}
                             <span className="text-emerald-400 font-bold ml-auto">
                               Total pç: R$ {singlePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
@@ -10150,29 +10172,29 @@ ${itemRows}
 
                     let desc = '';
                     if (newMeasureUnit === 'M3') {
-                      desc = `Tora sob medida: Ø${th}cm, comprimento ${len}m.`;
+                      desc = `Tora sob medida: Ø${brDec(th)}cm, comprimento ${brDec(len)}m.`;
                     } else if (newMeasureUnit === 'M3_BLOCO') {
-                      desc = `Desdobro/Serragem por m³ de bloco retangular: ${th}x${wd}cm x ${len}m.`;
+                      desc = `Desdobro/Serragem por m³ de bloco retangular: ${th}x${brDec(wd)}cm x ${brDec(len)}m.`;
                     } else if (newMeasureUnit === 'TABUA' || newMeasureUnit === 'PRANCHA') {
-                      desc = `Serrada sob medida: ${th}x${wd}cm, comprimento ${len}m.`;
+                      desc = `Serrada sob medida: ${th}x${brDec(wd)}cm, comprimento ${brDec(len)}m.`;
                     } else if (newMeasureUnit === 'M') {
-                      desc = `Metro linear simples: ${th > 0 ? `${th}x` : ''}${wd > 0 ? `${wd}cm, ` : ''}comprimento ${len}m.`;
+                      desc = `Metro linear simples: ${th > 0 ? `${th}x` : ''}${wd > 0 ? `${brDec(wd)}cm, ` : ''}comprimento ${brDec(len)}m.`;
                     } else if (newMeasureUnit === 'HORA') {
-                      desc = `Serviço / Horas de máquina cobradas a R$ ${priceVal.toFixed(2)}/hora.`;
+                      desc = `Serviço / Horas de máquina cobradas a R$ ${brNum(priceVal)}/hora.`;
                     } else if (newMeasureUnit === 'M2') {
-                      desc = `Material ou serviço cobrado por metro quadrado (R$ ${priceVal.toFixed(2)}/m²).`;
+                      desc = `Material ou serviço cobrado por metro quadrado (R$ ${brNum(priceVal)}/m²).`;
                     } else if (newMeasureUnit === 'MIL') {
-                      desc = `Peças cobradas por milheiro (R$ ${priceVal.toFixed(2)} / 1.000 pçs).`;
+                      desc = `Peças cobradas por milheiro (R$ ${brNum(priceVal)} / 1.000 pçs).`;
                     } else if (newMeasureUnit === 'ST') {
-                      desc = `Madeira empilhada cobrada por metro estéreo (R$ ${priceVal.toFixed(2)}/st).`;
+                      desc = `Madeira empilhada cobrada por metro estéreo (R$ ${brNum(priceVal)}/st).`;
                     } else if (newMeasureUnit === 'KG') {
-                      desc = `Material pesado cobrado por quilograma (R$ ${priceVal.toFixed(2)}/kg).`;
+                      desc = `Material pesado cobrado por quilograma (R$ ${brNum(priceVal)}/kg).`;
                     } else if (newMeasureUnit === 'TON') {
-                      desc = `Material industrial pesado cobrado por tonelada (R$ ${priceVal.toFixed(2)}/ton).`;
+                      desc = `Material industrial pesado cobrado por tonelada (R$ ${brNum(priceVal)}/ton).`;
                     } else if (newMeasureUnit === 'DIARIA') {
-                      desc = `Serviço de mão de obra cobrado por diária (R$ ${priceVal.toFixed(2)}/diária).`;
+                      desc = `Serviço de mão de obra cobrado por diária (R$ ${brNum(priceVal)}/diária).`;
                     } else if (newMeasureUnit === 'UN') {
-                      desc = `Peça unitária com preço fixo${th > 0 || wd > 0 ? ` (${th > 0 ? `${th}x` : ''}${wd > 0 ? `${wd}` : ''}cm)` : ''}${len > 0 ? ` de ${len}m` : ''}.`;
+                      desc = `Peça unitária com preço fixo${th > 0 || wd > 0 ? ` (${th > 0 ? `${th}x` : ''}${wd > 0 ? `${wd}` : ''}cm)` : ''}${len > 0 ? ` de ${brDec(len)}m` : ''}.`;
                     }
 
                     const newProduct: Product = {
@@ -10248,7 +10270,7 @@ ${itemRows}
                   { id: 'porteiras', label: 'Porteiras' },
                   { id: 'mesas', label: 'Mesas' }
                 ].map(sub => {
-                  const isSel = calcSubTab === sub.id;
+                  const isSel = (calcSubTab === 'mesas' ? 'mesas' : 'porteiras') === sub.id;
                   return (
                     <button
                       key={sub.id}
@@ -10264,7 +10286,7 @@ ${itemRows}
                   );
                 })}
               </div>
-              {calcSubTab === 'porteiras' && (
+              {calcSubTab !== 'mesas' && (
                 <div className="space-y-4 animate-fade-in">
                   <div className="bg-neutral-950 p-4 rounded-2xl border border-neutral-800 space-y-3">
                     <h4 className="text-xs uppercase tracking-wider text-amber-500 font-black flex items-center gap-1.5">
@@ -10540,17 +10562,17 @@ ${itemRows}
 
                             {/* Blueprint/Dimension overlay labels */}
                             <text x="160" y="152" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="900" fontFamily="monospace" letterSpacing="0.5">
-                              LARGURA: {gateWidth.toFixed(2)}m
+                              LARGURA: {gateWidth.toFixed(2).replace('.', ',')}m
                             </text>
                             <text x="11" y="75" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="900" fontFamily="monospace" letterSpacing="0.5" transform="rotate(-90 11 75)">
-                              ALTURA: {gateHeight.toFixed(2)}m
+                              ALTURA: {gateHeight.toFixed(2).replace('.', ',')}m
                             </text>
                           </svg>
                         </div>
 
                         <div className="text-[10px] text-zinc-400 font-extrabold font-sans text-center mt-1 flex items-center gap-1 bg-neutral-900 px-3 py-1.5 rounded-full border border-neutral-800">
                           <span className="w-2 h-2 rounded-full animate-pulse" style={{ backgroundColor: gateWoodColors.stop0 }}></span>
-                          <span>Porteira de {gateRails} réguas • {gateWidth}m × {gateHeight}m em {gateWoodType}</span>
+                          <span>Porteira de {gateRails} réguas • {brDec(gateWidth)}m × {brDec(gateHeight)}m em {gateWoodType}</span>
                         </div>
                       </div>
                     );
@@ -10569,13 +10591,13 @@ ${itemRows}
                               onClick={() => setGateWidth(w)}
                               className={`px-3 py-1.5 rounded font-mono font-bold border shrink-0 text-[10px] cursor-pointer ${gateWidth === w ? 'bg-amber-600 text-neutral-950 border-amber-500' : 'bg-neutral-950 text-zinc-400 border-neutral-850'}`}
                             >
-                              {w.toFixed(1)}m
+                              {w.toFixed(1).replace('.', ',')}m
                             </button>
                           ))}
                         </div>
                         {/* Custom input for gate width */}
                         <div className="relative">
-                          <input
+                          <NumInput
                             type="number"
                             step="0.1"
                             min="0.5"
@@ -10598,13 +10620,13 @@ ${itemRows}
                               onClick={() => setGateHeight(h)}
                               className={`px-3 py-1.5 rounded font-mono font-bold border shrink-0 text-[10px] cursor-pointer ${gateHeight === h ? 'bg-amber-600 text-neutral-950 border-amber-500' : 'bg-neutral-950 text-zinc-400 border-neutral-850'}`}
                             >
-                              {h.toFixed(1)}m
+                              {h.toFixed(1).replace('.', ',')}m
                             </button>
                           ))}
                         </div>
                         {/* Custom input for gate height */}
                         <div className="relative">
-                          <input
+                          <NumInput
                             type="number"
                             step="0.1"
                             min="0.5"
@@ -10650,7 +10672,7 @@ ${itemRows}
                         </div>
                         {/* Custom input for rails */}
                         <div className="relative">
-                          <input
+                          <NumInput
                             type="number"
                             min="2"
                             max="20"
@@ -10681,7 +10703,7 @@ ${itemRows}
                       <div className="grid grid-cols-2 gap-3 text-xs">
                         <div>
                           <label className="text-[10px] text-zinc-400 font-extrabold uppercase block mb-1">Mão de Obra de Montagem (R$)</label>
-                          <input
+                          <NumInput
                             type="number"
                             value={gateLabor}
                             onChange={(e) => setGateLabor(e.target.value)}
@@ -10691,7 +10713,7 @@ ${itemRows}
 
                         <div>
                           <label className="text-[10px] text-zinc-400 font-extrabold uppercase block mb-1">Margem de Lucro Sugerida (%)</label>
-                          <input
+                          <NumInput
                             type="number"
                             value={gateMargin}
                             onChange={(e) => setGateMargin(e.target.value)}
@@ -10705,7 +10727,7 @@ ${itemRows}
                           <span>💰 Preço Final do Marceneiro (R$ - Opcional)</span>
                         </label>
                         <div className="relative">
-                          <input
+                          <NumInput
                             type="number"
                             value={gateCustomPrice}
                             onChange={(e) => setGateCustomPrice(e.target.value)}
@@ -10762,7 +10784,7 @@ ${itemRows}
                         <div className="space-y-3 bg-neutral-950 p-4 rounded-xl border border-neutral-850 shadow-inner">
                           <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-zinc-400 leading-normal">
                             <div>Volume de Madeira:</div>
-                            <div className="text-right text-indigo-400 font-bold">{totalWoodVol.toFixed(4)} m³</div>
+                            <div className="text-right text-indigo-400 font-bold">{totalWoodVol.toFixed(4).replace('.', ',')} m³</div>
                             
                             <div>Custo Madeira:</div>
                             <div className="text-right">R$ {woodCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
@@ -10803,7 +10825,7 @@ ${itemRows}
                               const customProd: Product = {
                                 id: 'proj_' + Date.now(),
                                 code: projCode,
-                                name: `Porteira ${gateWoodType} ${gateWidth}m x ${gateHeight}m`,
+                                name: `Porteira ${gateWoodType} ${brDec(gateWidth)}m x ${brDec(gateHeight)}m`,
                                 price: finalPrice,
                                 unit: 'UN',
                                 description: `Porteira de alta resistência sob medida em ${gateWoodType} com ${gateRails} réguas. Kit Ferragens: ${gateHardware ? 'Sim' : 'Não'}.${hasCustomOverride ? ' Preço ajustado manualmente pelo marceneiro.' : ''}`
@@ -10832,9 +10854,9 @@ ${itemRows}
                               setActiveTab('budgets');
                               
                               triggerNotification("✔️ Porteira inclusa no orçamento!");
-                              onAddLog(`Projeto de porteira personalizada (${gateWidth}x${gateHeight}m) adicionado com sucesso ao orçamento ativo.`);
+                              onAddLog(`Projeto de porteira personalizada (${gateWidth}x${brDec(gateHeight)}m) adicionado com sucesso ao orçamento ativo.`);
                             }}
-                            className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-black py-3.5 px-4 rounded-xl text-xs uppercase tracking-wider transition-all select-none cursor-pointer flex items-center justify-center gap-2 border border-indigo-500 mt-2"
+                            className="w-full bg-amber-500 text-white font-black py-3.5 px-4 rounded-xl text-xs uppercase tracking-wider transition-all select-none cursor-pointer flex items-center justify-center gap-2  mt-2"
                           >
                             ➕ Lançar esta Porteira no Orçamento
                           </button>
@@ -11249,10 +11271,10 @@ ${itemRows}
 
                             {/* Technical dimension line tags */}
                             <text x="160" y="44" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="900" fontFamily="monospace" letterSpacing="0.5">
-                              COMPRIMENTO: {tableLength.toFixed(2)}m
+                              COMPRIMENTO: {tableLength.toFixed(2).replace('.', ',')}m
                             </text>
                             <text x="160" y="152" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="900" fontFamily="monospace" letterSpacing="0.5">
-                              LARGURA: {tableWidth}cm • ESPESSURA: {tableThickness}cm
+                              LARGURA: {brDec(tableWidth)}cm • ESPESSURA: {brDec(tableThickness)}cm
                             </text>
                           </svg>
                         </div>
@@ -11278,13 +11300,13 @@ ${itemRows}
                               onClick={() => setTableLength(l)}
                               className={`px-3 py-1.5 rounded font-mono font-bold border shrink-0 text-[10px] cursor-pointer ${tableLength === l ? 'bg-amber-600 text-neutral-950 border-amber-500' : 'bg-neutral-950 text-zinc-400 border-neutral-850'}`}
                             >
-                              {l.toFixed(1)}m
+                              {l.toFixed(1).replace('.', ',')}m
                             </button>
                           ))}
                         </div>
                         {/* Custom input for table length */}
                         <div className="relative">
-                          <input
+                          <NumInput
                             type="number"
                             step="0.1"
                             min="0.5"
@@ -11307,13 +11329,13 @@ ${itemRows}
                               onClick={() => setTableWidth(w)}
                               className={`px-3 py-1.5 rounded font-mono font-bold border shrink-0 text-[10px] cursor-pointer ${tableWidth === w ? 'bg-amber-600 text-neutral-950 border-amber-500' : 'bg-neutral-950 text-zinc-400 border-neutral-850'}`}
                             >
-                              {w}cm
+                              {brDec(w)}cm
                             </button>
                           ))}
                         </div>
                         {/* Custom input for table width */}
                         <div className="relative">
-                          <input
+                          <NumInput
                             type="number"
                             min="10"
                             max="300"
@@ -11352,13 +11374,13 @@ ${itemRows}
                               onClick={() => setTableThickness(t)}
                               className={`flex-1 py-1.5 text-xs font-black rounded cursor-pointer ${tableThickness === t ? 'bg-amber-600 text-neutral-950 font-black' : 'text-zinc-400'}`}
                             >
-                              {t}cm
+                              {brDec(t)}cm
                             </button>
                           ))}
                         </div>
                         {/* Custom input for table thickness */}
                         <div className="relative">
-                          <input
+                          <NumInput
                             type="number"
                             min="1"
                             max="50"
@@ -11451,7 +11473,7 @@ ${itemRows}
                     <div className="grid grid-cols-2 gap-3 text-xs">
                       <div>
                         <label className="text-[10px] text-zinc-400 font-extrabold uppercase block mb-1">Mão de Obra de Marcenaria (R$)</label>
-                        <input
+                        <NumInput
                           type="number"
                           value={tableLabor}
                           onChange={(e) => setTableLabor(e.target.value)}
@@ -11461,7 +11483,7 @@ ${itemRows}
 
                       <div>
                         <label className="text-[10px] text-zinc-400 font-extrabold uppercase block mb-1">Margem Comercial (%)</label>
-                        <input
+                        <NumInput
                           type="number"
                           value={tableMargin}
                           onChange={(e) => setTableMargin(e.target.value)}
@@ -11475,7 +11497,7 @@ ${itemRows}
                         <span>💰 Preço Final do Marceneiro (R$ - Opcional)</span>
                       </label>
                       <div className="relative">
-                        <input
+                        <NumInput
                           type="number"
                           value={tableCustomPrice}
                           onChange={(e) => setTableCustomPrice(e.target.value)}
@@ -11566,7 +11588,7 @@ ${itemRows}
                         <div className="space-y-3 bg-neutral-950 p-4 rounded-xl border border-neutral-850 shadow-inner">
                           <div className="grid grid-cols-2 gap-2 text-[11px] font-mono text-zinc-400 leading-normal">
                             <div>Volume Prancha Top:</div>
-                            <div className="text-right text-indigo-400 font-bold">{slabVol.toFixed(4)} m³</div>
+                            <div className="text-right text-indigo-400 font-bold">{slabVol.toFixed(4).replace('.', ',')} m³</div>
 
                             <div>Custo Prancha Mesa:</div>
                             <div className="text-right">R$ {woodCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</div>
@@ -11609,10 +11631,10 @@ ${itemRows}
                               const customProd: Product = {
                                 id: 'proj_mesa_' + Date.now(),
                                 code: projCode,
-                                name: `Mesa Rústica ${tableWoodType} ${tableLength}m${tableBenches ? ' + 2 Bancos' : ''}`,
+                                name: `Mesa Rústica ${tableWoodType} ${brDec(tableLength)}m${tableBenches ? ' + 2 Bancos' : ''}`,
                                 price: finalPrice,
                                 unit: 'UN',
-                                description: `Mesa de prancha maciça ${tableThickness}cm, largura ${tableWidth}cm, acabamento: ${
+                                description: `Mesa de prancha maciça ${brDec(tableThickness)}cm, largura ${brDec(tableWidth)}cm, acabamento: ${
                                   tableFinish === 'epoxy' ? 'Resina Epóxi' : 
                                   tableFinish === 'varnish' ? 'Verniz Náutico' : 
                                   tableFinish === 'simple_varnish' ? 'Verniz Simples' : 'Óleo Mineral'
@@ -11644,7 +11666,7 @@ ${itemRows}
                               triggerNotification("✔️ Mesa inclusa no orçamento!");
                               onAddLog(`Mesa de prancha maciça em ${tableWoodType} adicionada ao orçamento ativo.`);
                             }}
-                            className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-black py-3.5 px-4 rounded-xl text-xs uppercase tracking-wider transition-all select-none cursor-pointer flex items-center justify-center gap-2 border border-indigo-500 mt-2"
+                            className="w-full bg-amber-500 text-white font-black py-3.5 px-4 rounded-xl text-xs uppercase tracking-wider transition-all select-none cursor-pointer flex items-center justify-center gap-2  mt-2"
                           >
                             ➕ Lançar esta Mesa no Orçamento
                           </button>
@@ -11881,7 +11903,7 @@ ${itemRows}
                       <div className="text-xs sm:text-sm font-bold text-zinc-300 mt-2.5">{b.clientName}</div>
 
                       <div className="flex flex-wrap justify-between items-center mt-3 pt-2.5 border-t border-neutral-900/60 text-[11px] gap-2">
-                        <span className="text-zinc-500 font-mono font-medium">{b.date} • Val. {b.validityDays} dias</span>
+                        <span className="text-zinc-500 font-mono font-medium">{fmtDateBR(b.date)} • Val. {b.validityDays} dias</span>
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <div className="flex items-center gap-1.5 bg-neutral-900 border border-neutral-850 px-2 py-1 rounded-lg">
                             <span className={`w-2 h-2 rounded-full ${
@@ -12523,7 +12545,7 @@ ${itemRows}
                                 <h5 className="text-base font-black text-zinc-150 leading-snug block mt-1">{p.name}</h5>
                                 <p className="text-sm text-yellow-500 font-extrabold mt-1">
                                   {pKind === 'largura'
-                                    ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} por cm/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/pç (${dims.width}cm × ${String(dims.length).replace('.', ',')}m)`
+                                    ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} por cm/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/pç (${brDec(dims.width)}cm × ${String(dims.length).replace('.', ',')}m)`
                                     : pKind === 'metro'
                                       ? `R$ ${p.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/m • R$ ${itemCalc.unitPiecePrice.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}/pç de ${String(dims.length).replace('.', ',')}m`
                                       : pKind === 'm3'
@@ -12653,7 +12675,7 @@ ${itemRows}
                                               : 'bg-neutral-950 text-zinc-400 border-neutral-800 hover:text-zinc-200'
                                           }`}
                                         >
-                                          {l}m
+                                          {brDec(l)}m
                                         </button>
                                       );
                                     })}
@@ -12771,9 +12793,9 @@ ${itemRows}
                               <ChevronDown className={`w-3.5 h-3.5 text-amber-400 transition-transform ${showBasketDrawer ? 'rotate-180' : ''}`} />
                             </div>
                             <div className="flex items-center gap-2 text-[10px] text-zinc-400 mt-0.5 font-medium">
-                              <span className="text-amber-300 font-bold">📦 {basketMetrics.totalPcs} pçs</span>
+                              <span className="text-amber-300 font-bold">📦 {pcsLbl(basketMetrics.totalPcs)}</span>
                               {basketMetrics.totalVolM3 > 0 && (
-                                <span className="text-indigo-300 font-bold font-mono">• 📐 {basketMetrics.totalVolM3.toFixed(3)} m³</span>
+                                <span className="text-indigo-300 font-bold font-mono">• 📐 {basketMetrics.totalVolM3.toFixed(3).replace('.', ',')} m³</span>
                               )}
                               <span className="text-zinc-500">• {showBasketDrawer ? 'Toque para recolher' : 'Toque para ver'}</span>
                             </div>
@@ -12867,7 +12889,7 @@ ${itemRows}
 
                                       {entries.map(({ item, idx }) => {
                                         const itemCalc = calcBasketItem(item);
-                                        const qtyText = `${item.quantity} pçs (${itemCalc.specDescription}) • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç`;
+                                        const qtyText = `${pcsLbl(item.quantity)} (${itemCalc.specDescription}) • R$ ${brNum(itemCalc.unitPiecePrice)}/pç`;
                                         const itemTotal = itemCalc.totalPrice;
 
                                         const isEditingThis = editingBasketItemIdx === idx;
@@ -12881,7 +12903,7 @@ ${itemRows}
                                                   <span className="text-[9px] font-mono text-zinc-400 bg-neutral-900 px-1 py-0.5 rounded border border-neutral-800">{item.product.unit}</span>
                                                   {item.width && item.length && (
                                                     <span className="text-[8.5px] font-mono font-bold text-amber-400 bg-amber-950/40 px-1.5 py-0.2 rounded border border-amber-800/40">
-                                                      📐 {item.thickness ? `${item.width}×${item.thickness}cm` : `${item.width}cm`} × {item.length}m
+                                                      📐 {item.thickness ? `${item.width}×${brDec(item.thickness)}cm` : `${brDec(item.width)}cm`} × {brDec(item.length)}m
                                                     </span>
                                                   )}
                                                 </div>
@@ -13002,10 +13024,10 @@ ${itemRows}
                                                   <span className="font-mono text-zinc-400">Atualiza valor em tempo real</span>
                                                 </div>
                                                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                                                  {(getPricingKind(item.product) === 'largura' || getPricingKind(item.product) === 'bloco') && (<div><span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Largura (cm):</span><input type="number" step="0.5" value={editBasketWidth} onChange={(e) => setEditBasketWidth(e.target.value)} className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none" /></div>)}
+                                                  {(getPricingKind(item.product) === 'largura' || getPricingKind(item.product) === 'bloco') && (<div><span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Largura (cm):</span><NumInput type="number" step="0.5" value={editBasketWidth} onChange={(e) => setEditBasketWidth(e.target.value)} className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none" /></div>)}
                                                   <div>
                                                     <span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Comprimento (m):</span>
-                                                    <input
+                                                    <NumInput
                                                       type="number"
                                                       step="0.1"
                                                       value={editBasketLength}
@@ -13036,7 +13058,7 @@ ${itemRows}
                                                         product: it.product
                                                       } : it));
                                                       setEditingBasketItemIdx(null);
-                                                      triggerNotification(`Medidas atualizadas: ${w}cm x ${l}m!`);
+                                                      triggerNotification(`Medidas atualizadas: ${brDec(w)}cm x ${brDec(l)}m!`);
                                                     }}
                                                     className="px-3 py-1 rounded bg-amber-500 text-neutral-950 font-black uppercase text-[10px]"
                                                   >
@@ -13056,7 +13078,7 @@ ${itemRows}
                               // Sequential List (#1, #2, #3...)
                               return bItems.map((item, idx) => {
                                 const itemCalc = calcBasketItem(item);
-                                const qtyText = `${item.quantity} pçs (${itemCalc.specDescription}) • R$ ${itemCalc.unitPiecePrice.toFixed(2)}/pç`;
+                                const qtyText = `${pcsLbl(item.quantity)} (${itemCalc.specDescription}) • R$ ${brNum(itemCalc.unitPiecePrice)}/pç`;
                                 const itemTotal = itemCalc.totalPrice;
                                 const pCat = getProductCategory(item.product);
                                 const cInfo = WOOD_CATEGORY_INFO[pCat] || WOOD_CATEGORY_INFO.all;
@@ -13076,7 +13098,7 @@ ${itemRows}
                                           <span className="text-[9px] font-mono text-zinc-400 bg-neutral-900 px-1 py-0.5 rounded border border-neutral-800">{item.product.unit}</span>
                                           {item.width && item.length && (
                                             <span className="text-[8.5px] font-mono font-bold text-amber-400 bg-amber-950/40 px-1.5 py-0.2 rounded border border-amber-800/40">
-                                              📐 {item.thickness ? `${item.width}×${item.thickness}cm` : `${item.width}cm`} × {item.length}m
+                                              📐 {item.thickness ? `${item.width}×${brDec(item.thickness)}cm` : `${brDec(item.width)}cm`} × {brDec(item.length)}m
                                             </span>
                                           )}
                                         </div>
@@ -13197,10 +13219,10 @@ ${itemRows}
                                           <span className="font-mono text-zinc-400">Atualiza valor em tempo real</span>
                                         </div>
                                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                                          {(getPricingKind(item.product) === 'largura' || getPricingKind(item.product) === 'bloco') && (<div><span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Largura (cm):</span><input type="number" step="0.5" value={editBasketWidth} onChange={(e) => setEditBasketWidth(e.target.value)} className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none" /></div>)}
+                                          {(getPricingKind(item.product) === 'largura' || getPricingKind(item.product) === 'bloco') && (<div><span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Largura (cm):</span><NumInput type="number" step="0.5" value={editBasketWidth} onChange={(e) => setEditBasketWidth(e.target.value)} className="w-full bg-neutral-950 border border-neutral-700 rounded px-2 py-1 font-mono text-amber-300 font-bold text-xs outline-none" /></div>)}
                                           <div>
                                             <span className="text-[9px] text-zinc-400 uppercase font-bold block mb-0.5">Comprimento (m):</span>
-                                            <input
+                                            <NumInput
                                               type="number"
                                               step="0.1"
                                               value={editBasketLength}
@@ -13231,7 +13253,7 @@ ${itemRows}
                                                 product: it.product
                                               } : it));
                                               setEditingBasketItemIdx(null);
-                                              triggerNotification(`Medidas atualizadas: ${w}cm x ${l}m!`);
+                                              triggerNotification(`Medidas atualizadas: ${brDec(w)}cm x ${brDec(l)}m!`);
                                             }}
                                             className="px-3 py-1 rounded bg-amber-500 text-neutral-950 font-black uppercase text-[10px] cursor-pointer"
                                           >
@@ -13542,20 +13564,20 @@ ${itemRows}
                     if (it.unit === 'M3' && it.diameter && it.length) {
                       const singleVol = parseCubicMeters(it.diameter, it.length);
                       const pcs = Math.round(it.quantity / (singleVol || 1));
-                      itQtdOutput = `${pcs} pçs (Ø${it.diameter}cm x ${it.length}m = ${it.quantity.toFixed(3)}m³)`;
+                      itQtdOutput = `${pcsLbl(pcs)} (Ø${brDec(it.diameter)}cm x ${brDec(it.length)}m = ${it.quantity.toFixed(3).replace('.', ',')}m³)`;
                       itTotalOutput = it.price * it.quantity;
                     } else if (it.unit === 'M3_BLOCO' && it.thickness && it.width && it.length) {
                       const singleVol = (it.thickness * it.width * it.length) / 10000;
-                      itQtdOutput = `${it.quantity} pçs de Bloco (${it.thickness}x${it.width}cm x ${it.length}m = ${(singleVol * it.quantity).toFixed(3)}m³)`;
+                      itQtdOutput = `${pcsLbl(it.quantity)} de Bloco (${it.thickness}x${brDec(it.width)}cm x ${brDec(it.length)}m = ${(singleVol * it.quantity).toFixed(3).replace('.', ',')}m³)`;
                       itTotalOutput = singleVol * it.price * it.quantity;
                     } else if ((it.unit === 'TABUA' || it.unit === 'PRANCHA') && it.width && it.length) {
-                      itQtdOutput = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                      itQtdOutput = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                       itTotalOutput = it.width * it.price * it.length * it.quantity;
                     } else if (it.unit === 'M' && it.length) {
-                      itQtdOutput = `${it.quantity} pçs (${it.width ? `${it.width}cm larg x ` : ''}${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                      itQtdOutput = `${pcsLbl(it.quantity)} (${it.width ? `${brDec(it.width)}cm larg x ` : ''}${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                       itTotalOutput = it.price * it.length * it.quantity;
                     } else if (it.width && it.length) {
-                      itQtdOutput = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                      itQtdOutput = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                       itTotalOutput = it.price * it.quantity;
                     } else if (it.unit === 'HORA') {
                       itQtdOutput = `${it.quantity} hr(s) de máquina`;
@@ -13564,7 +13586,7 @@ ${itemRows}
                       itQtdOutput = `${it.quantity} m²`;
                       itTotalOutput = it.price * it.quantity;
                     } else if (it.unit === 'MIL') {
-                      itQtdOutput = `${it.quantity} pçs (${(it.quantity / 1000).toFixed(2)} milheiros)`;
+                      itQtdOutput = `${pcsLbl(it.quantity)} (${(it.quantity / 1000).toFixed(2)} milheiros)`;
                       itTotalOutput = it.price * (it.quantity / 1000);
                     } else if (it.unit === 'ST') {
                       itQtdOutput = `${it.quantity} st (Metro Estéreo)`;
@@ -13579,7 +13601,7 @@ ${itemRows}
                       itQtdOutput = `${it.quantity} diária(s)`;
                       itTotalOutput = it.price * it.quantity;
                     } else {
-                      itQtdOutput = `${it.quantity} pçs`;
+                      itQtdOutput = `${pcsLbl(it.quantity)}`;
                       itTotalOutput = it.price * it.quantity;
                     }
 
@@ -13612,7 +13634,7 @@ ${itemRows}
                         <div className="min-w-0">
                           <span className="font-black text-amber-400 uppercase block leading-tight">Estimativa de Carga</span>
                           <span className="text-zinc-400 font-mono block truncate">
-                            {totalVolM3.toFixed(3)} m³ • ~{est.estimatedTons.toFixed(2)} ton ({est.recommendedVehicle})
+                            {totalVolM3.toFixed(3).replace('.', ',')} m³ • ~{est.estimatedTons.toFixed(2).replace('.', ',')} ton ({est.recommendedVehicle})
                           </span>
                         </div>
                       </div>
@@ -13677,7 +13699,7 @@ ${itemRows}
                     </div>
                     <div>
                       <label className="text-[9px] text-zinc-400 font-bold uppercase block mb-1">Valor Pago / Sinal (R$)</label>
-                      <input
+                      <NumInput
                         type="number"
                         step="0.01"
                         min="0"
@@ -13817,13 +13839,13 @@ ${itemRows}
                           sep,
                           ...viewingBudget.items.map((it) => {
                             const unitVal = it.unit === 'M3' ? `(${it.quantity.toFixed(3)}m3)` : `${it.quantity} ${it.unit}`;
-                            return `${it.productName}\n  ${unitVal} x R$ ${it.price.toFixed(2)}`;
+                            return `${it.productName}\n  ${unitVal} x R$ ${brNum(it.price)}`;
                           }),
                           sep,
-                          `SUBTOTAL: R$ ${viewingBudget.subtotal.toFixed(2)}`,
-                          `DESCONTO (${viewingBudget.discount}%): -R$ ${(viewingBudget.subtotal * (viewingBudget.discount / 100)).toFixed(2)}`,
-                          `FRETE: R$ ${viewingBudget.freight.toFixed(2)}`,
-                          `TOTAL: R$ ${viewingBudget.total.toFixed(2)}`,
+                          `SUBTOTAL: R$ ${brNum(viewingBudget.subtotal)}`,
+                          `DESCONTO (${viewingBudget.discount}%): -R$ ${brNum((viewingBudget.subtotal * (viewingBudget.discount / 100)))}`,
+                          `FRETE: R$ ${brNum(viewingBudget.freight)}`,
+                          `TOTAL: R$ ${brNum(viewingBudget.total)}`,
                           `PGTO: ${viewingBudget.paymentMethod || 'A combinar'} (${viewingBudget.paymentStatus || 'Em Aberto'})`,
                           sep,
                           'OrçaFácil Pro - Sem valor fiscal'
@@ -13886,7 +13908,7 @@ ${itemRows}
                       </div>
                       <div className="text-right font-mono text-[9px]">
                         <span className="font-bold block text-zinc-900">{viewingBudget.number}</span>
-                        <span className="text-zinc-500 block">Emissão: {viewingBudget.date}</span>
+                        <span className="text-zinc-500 block">Emissão: {fmtDateBR(viewingBudget.date)}</span>
                       </div>
                     </div>
 
@@ -13934,24 +13956,24 @@ ${itemRows}
                              if (it.unit === 'M3' && it.diameter && it.length) {
                                const singleVol = parseCubicMeters(it.diameter, it.length);
                                const pcs = Math.round(it.quantity / (singleVol || 1));
-                               qtyDisplay = `${pcs} pçs (Ø${it.diameter}cm x ${it.length}m = ${it.quantity.toFixed(3)}m³)`;
+                               qtyDisplay = `${pcsLbl(pcs)} (Ø${brDec(it.diameter)}cm x ${brDec(it.length)}m = ${it.quantity.toFixed(3).replace('.', ',')}m³)`;
                                rowTotal = it.price * it.quantity;
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m³`;
                              } else if (it.unit === 'M3_BLOCO' && it.thickness && it.width && it.length) {
                                const singleVol = (it.thickness * it.width * it.length) / 10000;
-                               qtyDisplay = `${it.quantity} pçs Bloco (${it.thickness}x${it.width}cm x ${it.length}m = ${(singleVol * it.quantity).toFixed(3)}m³)`;
+                               qtyDisplay = `${pcsLbl(it.quantity)} Bloco (${it.thickness}x${brDec(it.width)}cm x ${brDec(it.length)}m = ${(singleVol * it.quantity).toFixed(3).replace('.', ',')}m³)`;
                                rowTotal = singleVol * it.price * it.quantity;
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m³`;
                              } else if ((it.unit === 'TABUA' || it.unit === 'PRANCHA') && it.width && it.length) {
-                               qtyDisplay = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                               qtyDisplay = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                                rowTotal = it.width * it.price * it.length * it.quantity;
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')} cm/m`;
                              } else if (it.unit === 'M' && it.length) {
-                               qtyDisplay = `${it.quantity} pçs (${it.width ? `${it.width}cm larg x ` : ''}${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                               qtyDisplay = `${pcsLbl(it.quantity)} (${it.width ? `${brDec(it.width)}cm larg x ` : ''}${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                                rowTotal = it.price * it.length * it.quantity;
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m`;
                              } else if (it.width && it.length) {
-                               qtyDisplay = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                               qtyDisplay = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                                rowTotal = it.price * it.quantity;
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/${it.unit}`;
                              } else if (it.unit === 'HORA') {
@@ -13963,7 +13985,7 @@ ${itemRows}
                                rowTotal = it.price * it.quantity;
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/m²`;
                              } else if (it.unit === 'MIL') {
-                               qtyDisplay = `${it.quantity} pçs (${(it.quantity / 1000).toFixed(2)} milh)`;
+                               qtyDisplay = `${pcsLbl(it.quantity)} (${(it.quantity / 1000).toFixed(2)} milh)`;
                                rowTotal = it.price * (it.quantity / 1000);
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/milh`;
                              } else if (it.unit === 'ST') {
@@ -13983,7 +14005,7 @@ ${itemRows}
                                rowTotal = it.price * it.quantity;
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/dia`;
                              } else {
-                               qtyDisplay = `${it.quantity} pçs`;
+                               qtyDisplay = `${pcsLbl(it.quantity)}`;
                                rowTotal = it.price * it.quantity;
                                priceDisplay = `R$ ${it.price.toLocaleString('pt-BR')}/${it.unit}`;
                              }
@@ -14014,7 +14036,7 @@ ${itemRows}
                     {(viewingBudget.paymentStatus || viewingBudget.paymentMethod || (viewingBudget.amountPaid ?? 0) > 0) && (
                       <div className="bg-zinc-200/70 p-2 rounded border border-zinc-300 text-[7.5px] font-mono text-zinc-800 flex justify-between items-center">
                         <span>Pgto: <strong>{viewingBudget.paymentMethod || 'Pix'}</strong> • {viewingBudget.paymentStatus || 'Em Aberto'}</span>
-                        <span>Pago: R$ {(viewingBudget.amountPaid || 0).toFixed(2)} | Saldo: <strong>R$ {Math.max(0, viewingBudget.total - (viewingBudget.amountPaid || 0)).toFixed(2)}</strong></span>
+                        <span>Pago: R$ {brNum((viewingBudget.amountPaid || 0))} | Saldo: <strong>R$ {brNum(Math.max(0, viewingBudget.total - (viewingBudget.amountPaid || 0)))}</strong></span>
                       </div>
                     )}
 
@@ -14129,28 +14151,28 @@ ${itemRows}
                          if (pUnit === 'M3' && it.diameter && it.length) {
                            const singleVol = parseCubicMeters(it.diameter, it.length);
                            const pcs = Math.round(it.quantity / (singleVol || 1));
-                           qtyDisplay = `${pcs} pçs (Ø${it.diameter}cm x ${it.length}m = ${it.quantity.toFixed(3)}m³)`;
+                           qtyDisplay = `${pcsLbl(pcs)} (Ø${brDec(it.diameter)}cm x ${brDec(it.length)}m = ${it.quantity.toFixed(3).replace('.', ',')}m³)`;
                            rowTotal = pPrice * it.quantity;
                            priceDisplay = `R$ ${pPrice.toLocaleString('pt-BR')}/m³`;
                          } else if (pUnit === 'M3_BLOCO' && it.thickness && it.width && it.length) {
                            const singleVol = (it.thickness * it.width * it.length) / 10000;
-                           qtyDisplay = `${it.quantity} pçs Bloco (${it.thickness}x${it.width}cm x ${it.length}m = ${(singleVol * it.quantity).toFixed(3)}m³)`;
+                           qtyDisplay = `${pcsLbl(it.quantity)} Bloco (${it.thickness}x${brDec(it.width)}cm x ${brDec(it.length)}m = ${(singleVol * it.quantity).toFixed(3).replace('.', ',')}m³)`;
                            rowTotal = singleVol * pPrice * it.quantity;
                            priceDisplay = `R$ ${pPrice.toLocaleString('pt-BR')}/m³`;
                          } else if ((pUnit === 'TABUA' || pUnit === 'PRANCHA') && it.width && it.length) {
-                           qtyDisplay = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                           qtyDisplay = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                            rowTotal = it.width * pPrice * it.length * it.quantity;
                            priceDisplay = `R$ ${pPrice.toLocaleString('pt-BR')} cm/m`;
                          } else if (pUnit === 'M' && it.length) {
-                           qtyDisplay = `${it.quantity} pçs (${it.width ? `${it.width}cm larg x ` : ''}${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                           qtyDisplay = `${pcsLbl(it.quantity)} (${it.width ? `${brDec(it.width)}cm larg x ` : ''}${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                            rowTotal = pPrice * it.length * it.quantity;
                            priceDisplay = `R$ ${pPrice.toLocaleString('pt-BR')}/m`;
                          } else if (it.width && it.length) {
-                           qtyDisplay = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                           qtyDisplay = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                            rowTotal = pPrice * it.quantity;
                            priceDisplay = `R$ ${pPrice.toLocaleString('pt-BR')}/${pUnit}`;
                          } else {
-                           qtyDisplay = `${it.quantity} pçs`;
+                           qtyDisplay = `${pcsLbl(it.quantity)}`;
                            rowTotal = pPrice * it.quantity;
                            priceDisplay = `R$ ${pPrice.toLocaleString('pt-BR')}/${pUnit}`;
                          }
@@ -14197,35 +14219,35 @@ ${itemRows}
                       const pName = it.product.name;
                       
                       if (pUnit === 'M3' && it.diameter && it.length) {
-                         qtyD = `${it.quantity.toFixed(3)}m³`;
+                         qtyD = `${it.quantity.toFixed(3).replace('.', ',')}m³`;
                          totalItem = pPrice * it.quantity;
                       } else if (pUnit === 'M3_BLOCO' && it.thickness && it.width && it.length) {
                          const sv = (it.thickness * it.width * it.length) / 10000;
-                         qtyD = `${it.quantity} pçs (${it.thickness}x${it.width}cm x ${it.length}m = ${(sv * it.quantity).toFixed(3)}m³)`;
+                         qtyD = `${pcsLbl(it.quantity)} (${it.thickness}x${brDec(it.width)}cm x ${brDec(it.length)}m = ${(sv * it.quantity).toFixed(3).replace('.', ',')}m³)`;
                          totalItem = sv * pPrice * it.quantity;
                       } else if ((pUnit === 'TABUA' || pUnit === 'PRANCHA') && it.width && it.length) {
-                         qtyD = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                         qtyD = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                          totalItem = it.width * pPrice * it.length * it.quantity;
                       } else if (pUnit === 'M' && it.length) {
-                         qtyD = `${it.quantity} pçs (${it.width ? `${it.width}cm larg x ` : ''}${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                         qtyD = `${pcsLbl(it.quantity)} (${it.width ? `${brDec(it.width)}cm larg x ` : ''}${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                          totalItem = pPrice * it.length * it.quantity;
                       } else if (it.width && it.length) {
-                         qtyD = `${it.quantity} pçs (${it.width}cm larg x ${it.length}m comp${it.thickness ? ` x ${it.thickness}cm` : ''})`;
+                         qtyD = `${pcsLbl(it.quantity)} (${brDec(it.width)}cm larg x ${brDec(it.length)}m comp${it.thickness ? ` x ${brDec(it.thickness)}cm` : ''})`;
                          totalItem = pPrice * it.quantity;
                       } else {
-                         qtyD = `${it.quantity} pçs`;
+                         qtyD = `${pcsLbl(it.quantity)}`;
                          totalItem = pPrice * it.quantity;
                       }
-                      draftText += `*${idx+1}. ${pName}*\n  Qtd: ${qtyD}  |  *Total: R$ ${totalItem.toFixed(2)}*\n`;
+                      draftText += `*${idx+1}. ${pName}*\n  Qtd: ${qtyD}  |  *Total: R$ ${brNum(totalItem)}*\n`;
                     });
-                    draftText += `\nSubtotal: R$ ${calculatedSubtotal.toFixed(2)}`;
+                    draftText += `\nSubtotal: R$ ${brNum(calculatedSubtotal)}`;
                     if (parseFloat(String(bDiscount)) > 0) {
                       draftText += `\nDesconto: ${bDiscount}%`;
                     }
                     if (parseFloat(String(bFreight)) > 0) {
-                      draftText += `\nFrete: R$ ${parseFloat(String(bFreight)).toFixed(2)}`;
+                      draftText += `\nFrete: R$ ${brNum(parseFloat(String(bFreight)))}`;
                     }
-                    draftText += `\n*TOTAL FINAL: R$ ${calculatedTotal.toFixed(2)}*\n`;
+                    draftText += `\n*TOTAL FINAL: R$ ${brNum(calculatedTotal)}*\n`;
                     draftText += `_Validade: ${bValidity} dias_\n`;
                     
                     copyToClipboard(draftText);
@@ -14460,7 +14482,7 @@ ${itemRows}
                 const grandTotalReais = exportItems.reduce((acc, it) => acc + it.value, 0);
 
                 const diameterSummary = exportItems.reduce((acc, it) => {
-                  const key = `Ø${it.diameter}cm × ${it.length}m`;
+                  const key = `Ø${brDec(it.diameter)}cm × ${brDec(it.length)}m`;
                   if (!acc[key]) {
                     acc[key] = { key, diameter: it.diameter, length: it.length, count: 0, volume: 0, value: 0 };
                   }
@@ -14483,7 +14505,7 @@ ${itemRows}
                           Metragem Total Cubada
                         </span>
                         <span className="text-3xl font-black font-mono text-indigo-950 block mt-1">
-                          {grandTotalM3.toFixed(3)} m³
+                          {grandTotalM3.toFixed(3).replace('.', ',')} m³
                         </span>
                         <span className="text-xs text-indigo-700 font-medium block mt-1">
                           {grandTotalToras} tora(s) cortada(s) no romaneio
@@ -14521,7 +14543,7 @@ ${itemRows}
                                   <div className="font-black text-slate-800 text-[11px] truncate">{item.key}</div>
                                   <div className="flex justify-between items-center text-[10px] text-slate-500 mt-1">
                                     <span className="font-bold text-indigo-900">{item.count} un</span>
-                                    <span className="font-mono font-bold text-indigo-950">{item.volume.toFixed(3)} m³</span>
+                                    <span className="font-mono font-bold text-indigo-950">{item.volume.toFixed(3).replace('.', ',')} m³</span>
                                   </div>
                                   <div className="text-right text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
                                     R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -14549,7 +14571,7 @@ ${itemRows}
                                   <tr key={it.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
                                     <td className="py-1.5 px-2 text-center font-bold text-slate-500 text-[10px]">#{idx + 1}</td>
                                     <td className="py-1.5 px-2 font-medium text-slate-900 whitespace-nowrap">
-                                      Ø {it.diameter}cm × {it.length}m
+                                      Ø {brDec(it.diameter)}cm × {brDec(it.length)}m
                                     </td>
                                     <td className="py-1.5 px-2 text-right font-mono font-bold text-indigo-900 whitespace-nowrap">
                                       {it.volume.toFixed(3)}
@@ -14581,7 +14603,7 @@ ${itemRows}
                                     <tr key={it.id || globalIdx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
                                       <td className="py-1.5 px-2 text-center font-bold text-slate-500 text-[10px]">#{globalIdx + 1}</td>
                                       <td className="py-1.5 px-2 font-medium text-slate-900 whitespace-nowrap">
-                                        Ø {it.diameter}cm × {it.length}m
+                                        Ø {brDec(it.diameter)}cm × {brDec(it.length)}m
                                       </td>
                                       <td className="py-1.5 px-2 text-right font-mono font-bold text-indigo-900 whitespace-nowrap">
                                         {it.volume.toFixed(3)}
@@ -14604,7 +14626,7 @@ ${itemRows}
                           </span>
                           <div className="flex items-center gap-6">
                             <span className="text-xs font-mono font-bold text-indigo-100">
-                              Volume: <strong>{grandTotalM3.toFixed(3)} m³</strong>
+                              Volume: <strong>{grandTotalM3.toFixed(3).replace('.', ',')} m³</strong>
                             </span>
                             <span className="text-sm font-mono font-black text-emerald-300">
                               R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -14629,11 +14651,11 @@ ${itemRows}
                             <tr key={it.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
                               <td className="py-2.5 px-3 font-bold text-slate-700">#{idx + 1}</td>
                               <td className="py-2.5 px-3 font-medium text-slate-900">
-                                Tora Roliça Ø {it.diameter}cm × {it.length}m
+                                Tora Roliça Ø {brDec(it.diameter)}cm × {brDec(it.length)}m
                               </td>
                               <td className="py-2.5 px-3 text-slate-500 font-mono">Huber</td>
                               <td className="py-2.5 px-3 text-right font-bold font-mono text-indigo-900">
-                                {it.volume.toFixed(3)} m³
+                                {it.volume.toFixed(3).replace('.', ',')} m³
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono text-slate-600">
                                 R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -14650,7 +14672,7 @@ ${itemRows}
                               Total Geral ({grandTotalToras} toras)
                             </td>
                             <td className="py-3 px-3 text-right font-mono text-indigo-950">
-                              {grandTotalM3.toFixed(3)} m³
+                              {grandTotalM3.toFixed(3).replace('.', ',')} m³
                             </td>
                             <td className="py-3 px-3"></td>
                             <td className="py-3 px-3 text-right font-mono text-emerald-900 text-sm">
@@ -14752,7 +14774,7 @@ ${itemRows}
                 const grandTotalReais = exportItems.reduce((acc, it) => acc + it.value, 0);
 
                 const specSummary = exportItems.reduce((acc, it) => {
-                  const key = `Prancha ${it.thickness}cm × ${it.width}cm × ${it.length}m`;
+                  const key = `Prancha ${brDec(it.thickness)}cm × ${brDec(it.width)}cm × ${brDec(it.length)}m`;
                   if (!acc[key]) {
                     acc[key] = { key, thickness: it.thickness, width: it.width, length: it.length, count: 0, volume: 0, value: 0 };
                   }
@@ -14775,7 +14797,7 @@ ${itemRows}
                           Metragem Total Cubada
                         </span>
                         <span className="text-3xl font-black font-mono text-amber-950 block mt-1">
-                          {grandTotalM3.toFixed(3)} m³
+                          {grandTotalM3.toFixed(3).replace('.', ',')} m³
                         </span>
                         <span className="text-xs text-amber-700 font-medium block mt-1">
                           {grandTotalPcs} peça(s) no romaneio
@@ -14812,8 +14834,8 @@ ${itemRows}
                                 <div key={sIdx} className="bg-white border border-amber-100 rounded-lg p-2 text-xs shadow-xs">
                                   <div className="font-black text-slate-800 text-[11px] truncate">{item.key}</div>
                                   <div className="flex justify-between items-center text-[10px] text-slate-500 mt-1">
-                                    <span className="font-bold text-amber-900">{item.count} pçs</span>
-                                    <span className="font-mono font-bold text-amber-950">{item.volume.toFixed(3)} m³</span>
+                                    <span className="font-bold text-amber-900">{pcsLbl(item.count)}</span>
+                                    <span className="font-mono font-bold text-amber-950">{item.volume.toFixed(3).replace('.', ',')} m³</span>
                                   </div>
                                   <div className="text-right text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
                                     R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -14842,7 +14864,7 @@ ${itemRows}
                                   <tr key={it.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
                                     <td className="py-1.5 px-2 text-center font-bold text-slate-500 text-[10px]">#{idx + 1}</td>
                                     <td className="py-1.5 px-2 font-medium text-slate-900 whitespace-nowrap">
-                                      {it.thickness}×{it.width}cm × {it.length}m
+                                      {it.thickness}×{brDec(it.width)}cm × {brDec(it.length)}m
                                     </td>
                                     <td className="py-1.5 px-2 text-center font-bold text-slate-700">{it.qty}</td>
                                     <td className="py-1.5 px-2 text-right font-mono font-bold text-amber-900 whitespace-nowrap">
@@ -14876,7 +14898,7 @@ ${itemRows}
                                     <tr key={it.id || globalIdx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
                                       <td className="py-1.5 px-2 text-center font-bold text-slate-500 text-[10px]">#{globalIdx + 1}</td>
                                       <td className="py-1.5 px-2 font-medium text-slate-900 whitespace-nowrap">
-                                        {it.thickness}×{it.width}cm × {it.length}m
+                                        {it.thickness}×{brDec(it.width)}cm × {brDec(it.length)}m
                                       </td>
                                       <td className="py-1.5 px-2 text-center font-bold text-slate-700">{it.qty}</td>
                                       <td className="py-1.5 px-2 text-right font-mono font-bold text-amber-900 whitespace-nowrap">
@@ -14900,7 +14922,7 @@ ${itemRows}
                           </span>
                           <div className="flex items-center gap-6">
                             <span className="text-xs font-mono font-bold text-amber-100">
-                              Volume: <strong>{grandTotalM3.toFixed(3)} m³</strong>
+                              Volume: <strong>{grandTotalM3.toFixed(3).replace('.', ',')} m³</strong>
                             </span>
                             <span className="text-sm font-mono font-black text-emerald-300">
                               R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -14926,14 +14948,14 @@ ${itemRows}
                             <tr key={it.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
                               <td className="py-2.5 px-3 font-bold text-slate-700">#{idx + 1}</td>
                               <td className="py-2.5 px-3 font-medium text-slate-900">
-                                Prancha {it.thickness}cm × {it.width}cm × {it.length}m
+                                Prancha {brDec(it.thickness)}cm × {brDec(it.width)}cm × {brDec(it.length)}m
                               </td>
                               <td className="py-2.5 px-3 text-center font-bold text-slate-600">{it.qty}</td>
                               <td className="py-2.5 px-3 text-right font-mono text-slate-500">
-                                {it.volumeUnit.toFixed(3)} m³
+                                {it.volumeUnit.toFixed(3).replace('.', ',')} m³
                               </td>
                               <td className="py-2.5 px-3 text-right font-bold font-mono text-amber-900">
-                                {it.volumeTotal.toFixed(3)} m³
+                                {it.volumeTotal.toFixed(3).replace('.', ',')} m³
                               </td>
                               <td className="py-2.5 px-3 text-right font-mono text-slate-600">
                                 R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -14949,10 +14971,10 @@ ${itemRows}
                             <td colSpan={2} className="py-3 px-3 text-amber-950 uppercase">
                               Total do Romaneio
                             </td>
-                            <td className="py-3 px-3 text-center text-amber-950 font-bold">{grandTotalPcs} pçs</td>
+                            <td className="py-3 px-3 text-center text-amber-950 font-bold">{pcsLbl(grandTotalPcs)}</td>
                             <td className="py-3 px-3"></td>
                             <td className="py-3 px-3 text-right font-mono text-amber-950">
-                              {grandTotalM3.toFixed(3)} m³
+                              {grandTotalM3.toFixed(3).replace('.', ',')} m³
                             </td>
                             <td className="py-3 px-3"></td>
                             <td className="py-3 px-3 text-right font-mono text-emerald-900 text-sm">
@@ -15111,7 +15133,7 @@ ${itemRows}
                       const grandTotalReais = exportItems.reduce((acc, it) => acc + it.value, 0);
 
                       const diameterSummary = exportItems.reduce((acc, it) => {
-                        const key = `Ø${it.diameter}cm × ${it.length}m`;
+                        const key = `Ø${brDec(it.diameter)}cm × ${brDec(it.length)}m`;
                         if (!acc[key]) {
                           acc[key] = { key, diameter: it.diameter, length: it.length, count: 0, volume: 0, value: 0 };
                         }
@@ -15134,7 +15156,7 @@ ${itemRows}
                                 Metragem Total Cubada
                               </span>
                               <span className="text-3xl font-black font-mono text-indigo-950 block mt-1">
-                                {grandTotalM3.toFixed(3)} m³
+                                {grandTotalM3.toFixed(3).replace('.', ',')} m³
                               </span>
                               <span className="text-xs text-indigo-700 font-medium block mt-1">
                                 {grandTotalToras} tora(s) cortada(s) no romaneio
@@ -15172,7 +15194,7 @@ ${itemRows}
                                         <div className="font-black text-slate-800 text-[11px] truncate">{item.key}</div>
                                         <div className="flex justify-between items-center text-[10px] text-slate-500 mt-1">
                                           <span className="font-bold text-indigo-900">{item.count} un</span>
-                                          <span className="font-mono font-bold text-indigo-950">{item.volume.toFixed(3)} m³</span>
+                                          <span className="font-mono font-bold text-indigo-950">{item.volume.toFixed(3).replace('.', ',')} m³</span>
                                         </div>
                                         <div className="text-right text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
                                           R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -15200,7 +15222,7 @@ ${itemRows}
                                         <tr key={it.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
                                           <td className="py-1.5 px-2 text-center font-bold text-slate-500 text-[10px]">#{idx + 1}</td>
                                           <td className="py-1.5 px-2 font-medium text-slate-900 whitespace-nowrap">
-                                            Ø {it.diameter}cm × {it.length}m
+                                            Ø {brDec(it.diameter)}cm × {brDec(it.length)}m
                                           </td>
                                           <td className="py-1.5 px-2 text-right font-mono font-bold text-indigo-900 whitespace-nowrap">
                                             {it.volume.toFixed(3)}
@@ -15232,7 +15254,7 @@ ${itemRows}
                                           <tr key={it.id || globalIdx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
                                             <td className="py-1.5 px-2 text-center font-bold text-slate-500 text-[10px]">#{globalIdx + 1}</td>
                                             <td className="py-1.5 px-2 font-medium text-slate-900 whitespace-nowrap">
-                                              Ø {it.diameter}cm × {it.length}m
+                                              Ø {brDec(it.diameter)}cm × {brDec(it.length)}m
                                             </td>
                                             <td className="py-1.5 px-2 text-right font-mono font-bold text-indigo-900 whitespace-nowrap">
                                               {it.volume.toFixed(3)}
@@ -15255,7 +15277,7 @@ ${itemRows}
                                 </span>
                                 <div className="flex items-center gap-6">
                                   <span className="text-xs font-mono font-bold text-indigo-100">
-                                    Volume: <strong>{grandTotalM3.toFixed(3)} m³</strong>
+                                    Volume: <strong>{grandTotalM3.toFixed(3).replace('.', ',')} m³</strong>
                                   </span>
                                   <span className="text-sm font-mono font-black text-emerald-300">
                                     R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -15281,11 +15303,11 @@ ${itemRows}
                                     <tr key={it.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
                                       <td className="py-2.5 px-3 font-bold text-slate-700">#{idx + 1}</td>
                                       <td className="py-2.5 px-3 font-medium text-slate-900">
-                                        Tora Roliça Ø {it.diameter}cm × {it.length}m
+                                        Tora Roliça Ø {brDec(it.diameter)}cm × {brDec(it.length)}m
                                       </td>
                                       <td className="py-2.5 px-3 text-slate-500 font-mono">Huber</td>
                                       <td className="py-2.5 px-3 text-right font-bold font-mono text-indigo-900">
-                                        {it.volume.toFixed(3)} m³
+                                        {it.volume.toFixed(3).replace('.', ',')} m³
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-slate-600">
                                         R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -15302,7 +15324,7 @@ ${itemRows}
                                       Total Geral ({grandTotalToras} toras)
                                     </td>
                                     <td className="py-3 px-3 text-right font-mono text-indigo-950">
-                                      {grandTotalM3.toFixed(3)} m³
+                                      {grandTotalM3.toFixed(3).replace('.', ',')} m³
                                     </td>
                                     <td className="py-3 px-3"></td>
                                     <td className="py-3 px-3 text-right font-mono text-emerald-900 text-sm">
@@ -15473,7 +15495,7 @@ ${itemRows}
                       const grandTotalReais = exportItems.reduce((acc, it) => acc + it.value, 0);
 
                       const specSummary = exportItems.reduce((acc, it) => {
-                        const key = `Prancha ${it.thickness}cm × ${it.width}cm × ${it.length}m`;
+                        const key = `Prancha ${brDec(it.thickness)}cm × ${brDec(it.width)}cm × ${brDec(it.length)}m`;
                         if (!acc[key]) {
                           acc[key] = { key, thickness: it.thickness, width: it.width, length: it.length, count: 0, volume: 0, value: 0 };
                         }
@@ -15496,7 +15518,7 @@ ${itemRows}
                                 Metragem Total Cubada
                               </span>
                               <span className="text-3xl font-black font-mono text-amber-950 block mt-1">
-                                {grandTotalM3.toFixed(3)} m³
+                                {grandTotalM3.toFixed(3).replace('.', ',')} m³
                               </span>
                               <span className="text-xs text-amber-700 font-medium block mt-1">
                                 {grandTotalPcs} peça(s) no romaneio
@@ -15533,8 +15555,8 @@ ${itemRows}
                                       <div key={sIdx} className="bg-white border border-amber-100 rounded-lg p-2 text-xs shadow-xs">
                                         <div className="font-black text-slate-800 text-[11px] truncate">{item.key}</div>
                                         <div className="flex justify-between items-center text-[10px] text-slate-500 mt-1">
-                                          <span className="font-bold text-amber-900">{item.count} pçs</span>
-                                          <span className="font-mono font-bold text-amber-950">{item.volume.toFixed(3)} m³</span>
+                                          <span className="font-bold text-amber-900">{pcsLbl(item.count)}</span>
+                                          <span className="font-mono font-bold text-amber-950">{item.volume.toFixed(3).replace('.', ',')} m³</span>
                                         </div>
                                         <div className="text-right text-[10px] font-mono font-bold text-emerald-700 mt-0.5">
                                           R$ {item.value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -15563,7 +15585,7 @@ ${itemRows}
                                         <tr key={it.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
                                           <td className="py-1.5 px-2 text-center font-bold text-slate-500 text-[10px]">#{idx + 1}</td>
                                           <td className="py-1.5 px-2 font-medium text-slate-900 whitespace-nowrap">
-                                            {it.thickness}×{it.width}cm × {it.length}m
+                                            {it.thickness}×{brDec(it.width)}cm × {brDec(it.length)}m
                                           </td>
                                           <td className="py-1.5 px-2 text-center font-bold text-slate-700">{it.qty}</td>
                                           <td className="py-1.5 px-2 text-right font-mono font-bold text-amber-900 whitespace-nowrap">
@@ -15597,7 +15619,7 @@ ${itemRows}
                                           <tr key={it.id || globalIdx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}>
                                             <td className="py-1.5 px-2 text-center font-bold text-slate-500 text-[10px]">#{globalIdx + 1}</td>
                                             <td className="py-1.5 px-2 font-medium text-slate-900 whitespace-nowrap">
-                                              {it.thickness}×{it.width}cm × {it.length}m
+                                              {it.thickness}×{brDec(it.width)}cm × {brDec(it.length)}m
                                             </td>
                                             <td className="py-1.5 px-2 text-center font-bold text-slate-700">{it.qty}</td>
                                             <td className="py-1.5 px-2 text-right font-mono font-bold text-amber-900 whitespace-nowrap">
@@ -15621,7 +15643,7 @@ ${itemRows}
                                 </span>
                                 <div className="flex items-center gap-6">
                                   <span className="text-xs font-mono font-bold text-amber-100">
-                                    Volume: <strong>{grandTotalM3.toFixed(3)} m³</strong>
+                                    Volume: <strong>{grandTotalM3.toFixed(3).replace('.', ',')} m³</strong>
                                   </span>
                                   <span className="text-sm font-mono font-black text-emerald-300">
                                     R$ {grandTotalReais.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -15648,14 +15670,14 @@ ${itemRows}
                                     <tr key={it.id || idx} className={idx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
                                       <td className="py-2.5 px-3 font-bold text-slate-700">#{idx + 1}</td>
                                       <td className="py-2.5 px-3 font-medium text-slate-900">
-                                        Prancha {it.thickness}cm × {it.width}cm × {it.length}m
+                                        Prancha {brDec(it.thickness)}cm × {brDec(it.width)}cm × {brDec(it.length)}m
                                       </td>
                                       <td className="py-2.5 px-3 text-center font-bold text-slate-600">{it.qty}</td>
                                       <td className="py-2.5 px-3 text-right font-mono text-slate-500">
-                                        {it.volumeUnit.toFixed(3)} m³
+                                        {it.volumeUnit.toFixed(3).replace('.', ',')} m³
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-bold font-mono text-amber-900">
-                                        {it.volumeTotal.toFixed(3)} m³
+                                        {it.volumeTotal.toFixed(3).replace('.', ',')} m³
                                       </td>
                                       <td className="py-2.5 px-3 text-right font-mono text-slate-600">
                                         R$ {it.price.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -15671,10 +15693,10 @@ ${itemRows}
                                     <td colSpan={2} className="py-3 px-3 text-amber-950 uppercase">
                                       Total do Romaneio
                                     </td>
-                                    <td className="py-3 px-3 text-center text-amber-950 font-bold">{grandTotalPcs} pçs</td>
+                                    <td className="py-3 px-3 text-center text-amber-950 font-bold">{pcsLbl(grandTotalPcs)}</td>
                                     <td className="py-3 px-3"></td>
                                     <td className="py-3 px-3 text-right font-mono text-amber-950">
-                                      {grandTotalM3.toFixed(3)} m³
+                                      {grandTotalM3.toFixed(3).replace('.', ',')} m³
                                     </td>
                                     <td className="py-3 px-3"></td>
                                     <td className="py-3 px-3 text-right font-mono text-emerald-900 text-sm">
@@ -15824,6 +15846,7 @@ ${itemRows}
                   />
 
                   {/* Preset Fast Testing Pills */}
+                  {false && (
                   <div className="space-y-1 pt-1">
                     <span className="text-[9px] font-bold text-zinc-400 uppercase tracking-wider block">Exemplos Prontos de Teste (Clique para carregar):</span>
                     <div className="flex flex-wrap gap-1.5">
@@ -15842,6 +15865,7 @@ ${itemRows}
                       ))}
                     </div>
                   </div>
+                  )}
                 </div>
 
                 {/* Parsing Action Buttons (Offline Regex + AI Smart Fallback) */}
@@ -16117,7 +16141,7 @@ ${itemRows}
                               >
                                 {products.map(p => (
                                   <option key={p.id} value={p.id}>
-                                    {p.name} ({p.unit}) - R$ {p.price.toFixed(2)}
+                                    {p.name} ({p.unit}) - R$ {brNum(p.price)}
                                   </option>
                                 ))}
                               </select>
@@ -16132,7 +16156,7 @@ ${itemRows}
                                     <span>Metragem Linear: {it.totalLinearMeters} metros</span>
                                   </span>
                                   <span className="font-mono text-[9px] bg-emerald-950/80 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-md font-bold">
-                                    {it.linearMode === 'linear' || it.length === 1 ? 'Metro Corrido' : `Peças de ${it.length}m`}
+                                    {it.linearMode === 'linear' || it.length === 1 ? 'Metro Corrido' : `Peças de ${brDec(it.length)}m`}
                                   </span>
                                 </div>
                                 
@@ -16152,7 +16176,7 @@ ${itemRows}
                                         length: 1.0,
                                         splitPieceLength: 1.0
                                       } : item));
-                                      triggerNotification(`✓ Configurado como ${it.totalLinearMeters}m de metro corrido!`);
+                                      triggerNotification(`✓ Configurado como ${brDec(it.totalLinearMeters)}m de metro corrido!`);
                                     }}
                                     className={`p-2 rounded-lg border text-center transition-all cursor-pointer flex flex-col items-center justify-center gap-0.5 ${
                                       it.linearMode === 'linear' || it.length === 1
@@ -16161,7 +16185,7 @@ ${itemRows}
                                     }`}
                                   >
                                     <span className="font-bold">📏 Metro Corrido</span>
-                                    <span className="font-mono text-[8.5px] opacity-90">{it.totalLinearMeters}m lineares</span>
+                                    <span className="font-mono text-[8.5px] opacity-90">{brDec(it.totalLinearMeters)}m lineares</span>
                                   </button>
 
                                   {/* Opção 2: Peças de 3m */}
@@ -16247,7 +16271,7 @@ ${itemRows}
                               <span className="text-zinc-400 font-bold">
                                 {it.linearMode === 'linear' || it.length === 1 ? 'Metros Totais:' : 'Quantidade de Peças:'}
                               </span>
-                              <input
+                              <NumInput
                                 type="number"
                                 value={it.quantity}
                                 onChange={(e) => {
@@ -16264,7 +16288,7 @@ ${itemRows}
                                 <span className="text-zinc-400 font-bold">
                                   {it.linearMode === 'linear' || it.length === 1 ? 'Comprimento Unitário (m):' : 'Comprimento da Peça (m):'}
                                 </span>
-                                <input
+                                <NumInput
                                   type="number"
                                   step="0.1"
                                   value={it.length || 1.0}
@@ -16282,7 +16306,7 @@ ${itemRows}
                               <>
                                 <div className="flex flex-col gap-1 text-left">
                                   <span className="text-zinc-400 font-bold">Comprimento (m):</span>
-                                  <input
+                                  <NumInput
                                     type="number"
                                     step="0.1"
                                     value={it.length || 2.5}
@@ -16296,8 +16320,8 @@ ${itemRows}
                                         product: { 
                                           ...item.product, 
                                           price, 
-                                          name: `Mesa Rústica Eucalipto ${lenVal}m${isBenches ? ' + 2 Bancos' : ''}`,
-                                          description: `Mesa de prancha maciça em Eucalipto Tratado com comprimento de ${lenVal}m.`
+                                          name: `Mesa Rústica Eucalipto ${brDec(lenVal)}m${isBenches ? ' + 2 Bancos' : ''}`,
+                                          description: `Mesa de prancha maciça em Eucalipto Tratado com comprimento de ${brDec(lenVal)}m.`
                                         } 
                                       } : item));
                                     }}
@@ -16318,8 +16342,8 @@ ${itemRows}
                                         product: { 
                                           ...item.product, 
                                           price, 
-                                          name: `Mesa Rústica Eucalipto ${lenVal}m${bVal ? ' + 2 Bancos' : ''}`,
-                                          description: `Mesa de prancha maciça em Eucalipto Tratado com comprimento de ${lenVal}m${bVal ? ' e 2 bancos laterais inclusos' : ''}.`
+                                          name: `Mesa Rústica Eucalipto ${brDec(lenVal)}m${bVal ? ' + 2 Bancos' : ''}`,
+                                          description: `Mesa de prancha maciça em Eucalipto Tratado com comprimento de ${brDec(lenVal)}m${bVal ? ' e 2 bancos laterais inclusos' : ''}.`
                                         } 
                                       } : item));
                                     }}
@@ -16337,7 +16361,7 @@ ${itemRows}
                               <>
                                 <div className="flex flex-col gap-1 text-left">
                                   <span className="text-zinc-400 font-bold">Largura (m):</span>
-                                  <input
+                                  <NumInput
                                     type="number"
                                     step="0.1"
                                     value={it.width || 3.0}
@@ -16347,7 +16371,7 @@ ${itemRows}
                                       setParsedWhatsappItems(prev => prev.map(item => item.id === it.id ? { 
                                         ...item, 
                                         width: wVal, 
-                                        product: { ...item.product, price, name: `Porteira Eucalipto ${wVal}m x ${item.height || 1.80}m` } 
+                                        product: { ...item.product, price, name: `Porteira Eucalipto ${brDec(wVal)}m x ${brDec(item.height || 1.80)}m` } 
                                       } : item));
                                     }}
                                     className="w-full bg-neutral-955 border border-neutral-800 rounded-lg p-1.5 text-zinc-100 font-bold font-mono outline-none"
@@ -16355,7 +16379,7 @@ ${itemRows}
                                 </div>
                                 <div className="flex flex-col gap-1 text-left">
                                   <span className="text-zinc-400 font-bold">Altura (m):</span>
-                                  <input
+                                  <NumInput
                                     type="number"
                                     step="0.1"
                                     value={it.height || 1.80}
@@ -16365,7 +16389,7 @@ ${itemRows}
                                       setParsedWhatsappItems(prev => prev.map(item => item.id === it.id ? { 
                                         ...item, 
                                         height: hVal, 
-                                        product: { ...item.product, price, name: `Porteira Eucalipto ${item.width || 3.0}m x ${hVal}m` } 
+                                        product: { ...item.product, price, name: `Porteira Eucalipto ${brDec(item.width || 3.0)}m x ${brDec(hVal)}m` } 
                                       } : item));
                                     }}
                                     className="w-full bg-neutral-955 border border-neutral-800 rounded-lg p-1.5 text-zinc-100 font-bold font-mono outline-none"
@@ -16373,7 +16397,7 @@ ${itemRows}
                                 </div>
                                 <div className="flex flex-col col-span-2 gap-1 text-left">
                                   <span className="text-zinc-400 font-bold">Nº de Réguas:</span>
-                                  <input
+                                  <NumInput
                                     type="number"
                                     value={it.rails || 4}
                                     onChange={(e) => {
@@ -16875,7 +16899,7 @@ ${itemRows}
                             <label className="text-[9px] text-zinc-400 font-bold block mb-0.5">
                               {editProdUnit === 'M3' ? 'Diâmetro (cm)' : 'Espessura (cm)'}
                             </label>
-                            <input
+                            <NumInput
                               type="number"
                               step="0.5"
                               placeholder={editProdUnit === 'M3' ? 'Ex: 25' : 'Ex: 6'}
@@ -16892,7 +16916,7 @@ ${itemRows}
                           </div>
                           <div>
                             <label className="text-[9px] text-zinc-400 font-bold block mb-0.5">Largura (cm)</label>
-                            <input
+                            <NumInput
                               type="number"
                               step="0.5"
                               placeholder="Ex: 15"
@@ -16904,7 +16928,7 @@ ${itemRows}
                           </div>
                           <div>
                             <label className="text-[9px] text-zinc-400 font-bold block mb-0.5">Comprimento (m)</label>
-                            <input
+                            <NumInput
                               type="number"
                               step="0.1"
                               placeholder="Ex: 3.0"
@@ -16920,7 +16944,7 @@ ${itemRows}
                         <label className="text-[10px] uppercase tracking-wider text-amber-400 font-bold block mb-1">
                           Preço Base ({editProdUnit === 'CM' ? 'R$ por cm de largura' : `R$ por ${editProdUnit.toLowerCase()}`}) *
                         </label>
-                        <input 
+                        <NumInput 
                           type="number" 
                           step="0.01"
                           placeholder="Ex: 2200.00"
@@ -17203,7 +17227,7 @@ ${itemRows}
                       const l = parseFloat(calcLength) || 0;
                       summaryVolM3 = parseCubicMeters(d, l);
                       summaryValReais = summaryVolM3 * attachPriceM3;
-                      summaryTitle = `Tora Roliça Huber: Ø ${d}cm × ${l}m`;
+                      summaryTitle = `Tora Roliça Huber: Ø ${brDec(d)}cm × ${brDec(l)}m`;
                       summaryDetails = `Fórmula de Huber: (π × ${d}² × ${l}) / 40.000`;
                     } else if (attachTargetSource === 'history_toras') {
                       summaryVolM3 = calcHistory.reduce((s, h) => s + h.volume, 0);
@@ -17222,7 +17246,7 @@ ${itemRows}
                       const q = parseInt(blockCalcQty, 10) || 1;
                       summaryVolM3 = ((th * wd * len) / 10000) * q;
                       summaryValReais = summaryVolM3 * attachPriceM3;
-                      summaryTitle = `Prancha Serrada: ${q}x (${th}x${wd}cm x ${len}m)`;
+                      summaryTitle = `Prancha Serrada: ${q}x (${th}x${brDec(wd)}cm x ${brDec(len)}m)`;
                       summaryDetails = `Cálculo de desdobro de prancha retangular no m³`;
                     }
 
@@ -17237,7 +17261,7 @@ ${itemRows}
                           <div className="text-right shrink-0">
                             <span className="text-[10px] text-zinc-500 uppercase font-mono tracking-wider block">Metragem</span>
                             <span className="text-sm sm:text-base font-black text-indigo-400 font-mono block">
-                              {summaryVolM3.toFixed(3)} m³
+                              {summaryVolM3.toFixed(3).replace('.', ',')} m³
                             </span>
                           </div>
                         </div>
@@ -17312,7 +17336,7 @@ ${itemRows}
                       >
                         -
                       </button>
-                      <input
+                      <NumInput
                         type="number"
                         step="10"
                         value={attachPriceM3}

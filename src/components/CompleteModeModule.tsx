@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Budget, Client, YardBatch, WoodInventoryItem } from '../types';
 import { useBackHandler } from '../utils/backStack';
+import { NumInput } from './NumInput';
 
 interface CompleteModeModuleProps {
   budgets: Budget[];
@@ -449,7 +450,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
               </div>
               <div className="mt-2">
                 <span className="text-2xl sm:text-3xl font-black font-mono text-indigo-300 block tracking-tight">
-                  {totalTorasNoPatioM3.toFixed(2)} m³
+                  {totalTorasNoPatioM3.toFixed(2).replace('.', ',')} m³
                 </span>
                 <span className="text-[11px] text-zinc-400 font-medium block mt-1">
                   Aguardando ou em processo de desdobro
@@ -470,7 +471,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   R$ {totalPatrimonioEstoque.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </span>
                 <span className="text-[11px] text-zinc-400 font-medium block mt-1">
-                  {totalEstoqueM3.toFixed(2)} m³ de madeira serrada estocada
+                  {totalEstoqueM3.toFixed(2).replace('.', ',')} m³ de madeira serrada estocada
                 </span>
               </div>
             </div>
@@ -559,7 +560,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                         <div className="mt-2">
                           <span className="text-xl font-black font-mono block">{count}</span>
                           <span className="text-[10px] font-mono opacity-90 block mt-0.5 truncate">
-                            R$ {(val / 1000).toFixed(1)}k
+                            R$ {val.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                           </span>
                         </div>
                       </div>
@@ -631,7 +632,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                 <label className="text-xs text-zinc-200 font-bold block mb-1.5">
                   Volume de Tora Bruta de Entrada (m³)
                 </label>
-                <input
+                <NumInput
                   type="number"
                   value={simInputLogM3}
                   onChange={e => setSimInputLogM3(Math.max(0.1, parseFloat(e.target.value) || 0))}
@@ -669,7 +670,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1.5">
                     Traço de Serra (Kerf mm)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     step="0.1"
                     value={simKerfMm}
@@ -681,7 +682,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1.5">
                     Custo da Tora (R$/m³)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={simLogCostPerM3}
                     onChange={e => setSimLogCostPerM3(parseFloat(e.target.value) || 850)}
@@ -696,7 +697,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1.5">
                     Custo Hora Serra (R$/h)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={simSawingCostHour}
                     onChange={e => setSimSawingCostHour(parseFloat(e.target.value) || 180)}
@@ -707,7 +708,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1.5">
                     Horas para Serrar Lote
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={simHoursNeeded}
                     onChange={e => setSimHoursNeeded(parseFloat(e.target.value) || 4)}
@@ -728,7 +729,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <div className="bg-neutral-950 p-3 rounded-xl border border-emerald-500/40 text-center">
                     <span className="text-[10px] text-emerald-300 font-bold uppercase block">Madeira Útil</span>
                     <strong className="text-lg font-mono text-emerald-400 font-black block mt-1">
-                      {recoveredLumberM3.toFixed(2)} m³
+                      {recoveredLumberM3.toFixed(2).replace('.', ',')} m³
                     </strong>
                     <span className="text-[10px] text-zinc-400 font-mono">({simRecoveryRate}%)</span>
                   </div>
@@ -736,7 +737,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <div className="bg-neutral-950 p-3 rounded-xl border border-amber-700/40 text-center">
                     <span className="text-[10px] text-amber-300 font-bold uppercase block">Costaneiras</span>
                     <strong className="text-lg font-mono text-amber-400 font-black block mt-1">
-                      {slabsM3.toFixed(2)} m³
+                      {slabsM3.toFixed(2).replace('.', ',')} m³
                     </strong>
                     <span className="text-[10px] text-zinc-400 font-mono">Subproduto</span>
                   </div>
@@ -744,7 +745,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <div className="bg-neutral-950 p-3 rounded-xl border border-zinc-700 text-center">
                     <span className="text-[10px] text-zinc-300 font-bold uppercase block">Serragem</span>
                     <strong className="text-lg font-mono text-zinc-300 font-black block mt-1">
-                      {sawdustM3.toFixed(2)} m³
+                      {sawdustM3.toFixed(2).replace('.', ',')} m³
                     </strong>
                     <span className="text-[10px] text-zinc-400 font-mono">Perda corte</span>
                   </div>
@@ -852,7 +853,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                 <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-neutral-800">
                   <div className="text-left sm:text-right">
                     <span className="text-sm font-black text-emerald-400 block font-mono">
-                      {batch.grossVolumeM3.toFixed(2)} m³
+                      {batch.grossVolumeM3.toFixed(2).replace('.', ',')} m³
                     </span>
                     <span className="text-[11px] text-zinc-400 block font-mono">
                       R$ {batch.totalCost.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} (@ R$ {batch.costPerM3}/m³)
@@ -911,7 +912,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1">
                     Custo da Tora Bruta (R$/m³)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={markupWoodCost}
                     onChange={e => setMarkupWoodCost(parseFloat(e.target.value) || 0)}
@@ -923,7 +924,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1">
                     Perda Estimada no Corte (%)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={markupLossRate}
                     onChange={e => setMarkupLossRate(parseFloat(e.target.value) || 0)}
@@ -936,7 +937,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1">
                     Mão de Obra / Serragem (R$/m³)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={markupSawingCost}
                     onChange={e => setMarkupSawingCost(parseFloat(e.target.value) || 0)}
@@ -948,7 +949,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1">
                     Frete / Carga de Pátio (R$/m³)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={markupFreight}
                     onChange={e => setMarkupFreight(parseFloat(e.target.value) || 0)}
@@ -960,7 +961,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1">
                     Alíquota de Impostos (%)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={markupTaxRate}
                     onChange={e => setMarkupTaxRate(parseFloat(e.target.value) || 0)}
@@ -972,7 +973,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <label className="text-xs text-zinc-200 font-bold block mb-1">
                     Margem Líquida Almejada (%)
                   </label>
-                  <input
+                  <NumInput
                     type="number"
                     value={markupProfitMargin}
                     onChange={e => setMarkupProfitMargin(parseFloat(e.target.value) || 0)}
@@ -1064,7 +1065,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
             <div className="text-right">
               <span className="text-xs font-mono text-zinc-400 block uppercase">Total no Pátio</span>
               <strong className="text-lg font-mono text-blue-400 font-black">
-                {totalEstoqueM3.toFixed(2)} m³ | R$ {(totalPatrimonioEstoque / 1000).toFixed(1)}k
+                {totalEstoqueM3.toFixed(2).replace('.', ',')} m³ | R$ {totalPatrimonioEstoque.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </strong>
             </div>
           </div>
@@ -1161,7 +1162,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                   <div className="flex items-center justify-between sm:justify-end gap-4 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-neutral-800">
                     <div className="text-left sm:text-right">
                       <span className="text-sm font-black text-blue-300 block font-mono">
-                        {item.volumeM3.toFixed(2)} m³
+                        {item.volumeM3.toFixed(2).replace('.', ',')} m³
                       </span>
                       <span className="text-[11px] text-zinc-400 block font-mono">
                         R$ {(item.volumeM3 * item.averagePricePerM3).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
@@ -1280,7 +1281,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="text-zinc-300 font-bold block mb-1">Nº de Toras</label>
-                  <input
+                  <NumInput
                     type="number"
                     value={newBatch.logsCount}
                     onChange={e => setNewBatch({ ...newBatch, logsCount: parseInt(e.target.value) || 1 })}
@@ -1289,7 +1290,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                 </div>
                 <div>
                   <label className="text-zinc-300 font-bold block mb-1">Volume (m³)</label>
-                  <input
+                  <NumInput
                     type="number"
                     value={newBatch.grossVolumeM3}
                     onChange={e => setNewBatch({ ...newBatch, grossVolumeM3: parseFloat(e.target.value) || 0 })}
@@ -1298,7 +1299,7 @@ export const CompleteModeModule: React.FC<CompleteModeModuleProps> = ({
                 </div>
                 <div>
                   <label className="text-zinc-300 font-bold block mb-1">Custo (R$/m³)</label>
-                  <input
+                  <NumInput
                     type="number"
                     value={newBatch.costPerM3}
                     onChange={e => setNewBatch({ ...newBatch, costPerM3: parseFloat(e.target.value) || 0 })}
